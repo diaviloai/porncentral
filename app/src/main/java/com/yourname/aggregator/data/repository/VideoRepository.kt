@@ -7,6 +7,9 @@ import com.yourname.aggregator.core.model.VideoItem
 import com.yourname.aggregator.data.local.FavoriteDao
 import com.yourname.aggregator.data.local.FavoriteEntity
 import com.yourname.aggregator.data.local.PreferenceDao
+import com.yourname.aggregator.data.local.RecommendationDao
+import com.yourname.aggregator.data.local.TagScoreEntity
+import com.yourname.aggregator.data.local.VideoReactionEntity
 import com.yourname.aggregator.data.providers.ProviderRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -20,19 +23,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 data class AggregatedResult(
     val videos: List<VideoItem>,
-    val failedSources: List<String> = emptyList() // Surfaces subtle warnings if a scraper broke
+    val failedSources: List<String> = emptyList()
 )
 
 class VideoRepository(
     private val registry: ProviderRegistry,
     private val favoriteDao: FavoriteDao,
-    private val preferenceDao: PreferenceDao
+    private val preferenceDao: PreferenceDao,
+    private val recommendationDao: RecommendationDao
 ) {
 
-    /**
-     * Runs keyword searches across all enabled sites in parallel,
-     * isolates per-site failures, and applies local filtering & sorting.
-     */
     suspend fun search(
         query: String,
         page: Int = 1,
@@ -60,14 +60,11 @@ class VideoRepository(
             }.awaitAll()
         }
 
-        val merged = mergeAndFilter(perSiteResults, filter)
+        val dislikedIds = getDislikedVideoIds()
+        val merged = mergeAndFilter(perSiteResults, filter, dislikedIds)
         AggregatedResult(videos = merged, failedSources = failedSources)
     }
 
-    /**
-     * Builds the Home Screen feed from saved keyword preferences in Room.
-     * Falls back to provider trending feeds if no preference keywords are configured.
-     */
     suspend fun getHomeFeed(
         page: Int = 1,
         filter: SearchFilter = SearchFilter()
@@ -81,7 +78,6 @@ class VideoRepository(
 
         val buckets: List<List<VideoItem>> = supervisorScope {
             if (savedKeywords.isEmpty()) {
-                // No preferences saved yet -> fetch trending from each enabled site
                 activeProviders.map { provider ->
                     async {
                         val items = withTimeoutOrNull(8_000L) {
@@ -96,7 +92,6 @@ class VideoRepository(
                     }
                 }.awaitAll()
             } else {
-                // Sample up to 3 saved preference keywords in parallel across active providers
                 val selectedKeywords = savedKeywords.shuffled().take(3)
                 selectedKeywords.flatMap { keyword ->
                     activeProviders.map { provider ->
@@ -110,11 +105,76 @@ class VideoRepository(
             }
         }
 
-        val merged = mergeAndFilter(buckets, filter)
+        val dislikedIds = getDislikedVideoIds()
+        val merged = mergeAndFilter(buckets, filter, dislikedIds)
         AggregatedResult(videos = merged, failedSources = failedSources)
     }
 
-    /** Resolves playable stream URL via the video's originating SiteProvider. */
+    /**
+     * Generates a personalized feed using tags learned from Thumbs Up reactions.
+     * Ranks returned videos by affinity to the user's liked tag scores.
+     */
+    suspend fun getRecommendedFeed(
+        page: Int = 1,
+        filter: SearchFilter = SearchFilter()
+    ): AggregatedResult = withContext(Dispatchers.IO) {
+        val topTags = recommendationDao.getTopPositiveTags(limit = 15)
+        if (topTags.isEmpty()) {
+            return@withContext AggregatedResult(emptyList())
+        }
+
+        val tagWeights = topTags.associate { it.tag.lowercase() to it.score }
+        val dislikedTags = recommendationDao.getDislikedTags(threshold = -3)
+            .map { it.lowercase() }
+            .toSet()
+
+        // Pick top 2 highest-scored tags plus 1 rotating tag from the remaining top pool
+        val primaryTags = topTags.take(2).map { it.tag }
+        val exploratoryTag = topTags.drop(2).shuffled().take(1).map { it.tag }
+        val queryTags = (primaryTags + exploratoryTag).distinct()
+
+        val activeProviders = registry.getActive(filter.enabledSourceIds)
+        val failedSources = mutableListOf<String>()
+
+        val buckets: List<List<VideoItem>> = supervisorScope {
+            queryTags.flatMap { tag ->
+                activeProviders.map { provider ->
+                    async {
+                        val items = withTimeoutOrNull(8_000L) {
+                            runCatching { provider.search(tag, page) }.getOrNull()
+                        }
+                        if (items == null) {
+                            synchronized(failedSources) { failedSources.add(provider.displayName) }
+                            emptyList()
+                        } else {
+                            items
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val dislikedIds = getDislikedVideoIds()
+        val effectiveFilter = filter.copy(
+            excludedTags = filter.excludedTags + dislikedTags
+        )
+
+        val baseFiltered = mergeAndFilter(buckets, effectiveFilter, dislikedIds)
+
+        val ranked = if (filter.sortOrder == SortOrder.RELEVANCE) {
+            baseFiltered.sortedByDescending { video ->
+                scoreVideoAffinity(video, tagWeights)
+            }
+        } else {
+            baseFiltered
+        }
+
+        AggregatedResult(
+            videos = ranked,
+            failedSources = failedSources.distinct()
+        )
+    }
+
     suspend fun resolveStream(video: VideoItem): StreamSource = withContext(Dispatchers.IO) {
         val provider = registry.getById(video.sourceId)
             ?: return@withContext StreamSource.WebFallback(video.pageUrl)
@@ -140,21 +200,99 @@ class VideoRepository(
         }
     }
 
+    // --- Thumbs Up / Thumbs Down Reactions & Tag Learning ---
+
+    fun observeReactions(): Flow> =
+        recommendationDao.observeAllReactions().map { list ->
+            list.associate { it.videoId to it.reaction }
+        }
+
+    fun observeTopLikedTags(limit: Int = 15): Flow<List<TagScoreEntity>> =
+        recommendationDao.observeTopPositiveTags(limit)
+
+    /**
+     * Applies [targetReaction] (1 = Thumbs Up, -1 = Thumbs Down).
+     * Tapping the already-active reaction removes it and reverses its tag score delta.
+     */
+    suspend fun rateVideo(video: VideoItem, targetReaction: Int) = withContext(Dispatchers.IO) {
+        val existingReaction = recommendationDao.getReaction(video.id)?.reaction ?: 0
+        val newReaction = if (existingReaction == targetReaction) 0 else targetReaction
+        val delta = newReaction - existingReaction
+
+        if (newReaction == 0) {
+            recommendationDao.deleteReaction(video.id)
+        } else {
+            recommendationDao.upsertReaction(
+                VideoReactionEntity(
+                    videoId = video.id,
+                    reaction = newReaction
+                )
+            )
+        }
+
+        val extractedTags = extractLearningTags(video)
+        if (delta != 0 && extractedTags.isNotEmpty()) {
+            recommendationDao.adjustTagScores(extractedTags, delta * 2)
+        }
+    }
+
+    private suspend fun getDislikedVideoIds(): Set<String> =
+        recommendationDao.observeAllReactions().first()
+            .filter { it.reaction < 0 }
+            .map { it.videoId }
+            .toSet()
+
+    private fun extractLearningTags(video: VideoItem): List<String> {
+        val explicitTags = video.tags
+            .map { it.trim().lowercase() }
+            .filter { it.length >= 2 }
+
+        if (explicitTags.isNotEmpty()) {
+            return explicitTags.distinct().take(10)
+        }
+
+        // Fallback when a site's search card didn't include explicit tag chips:
+        // extract meaningful keywords from the video title
+        return video.title
+            .lowercase()
+            .replace(Regex("""[^a-z0-9\s-]"""), " ")
+            .split(Regex("""\s+"""))
+            .map { it.trim('-') }
+            .filter { word -> word.length >= 4 && word !in TITLE_STOP_WORDS }
+            .distinct()
+            .take(5)
+    }
+
+    private fun scoreVideoAffinity(video: VideoItem, tagWeights: Map<String, Int>): Int {
+        var score = 0
+        val lowerTitle = video.title.lowercase()
+        val lowerTags = video.tags.map { it.lowercase() }.toSet()
+
+        for ((tag, weight) in tagWeights) {
+            if (tag in lowerTags) {
+                score += weight * 3
+            } else if (lowerTitle.contains(tag)) {
+                score += weight * 2
+            }
+        }
+        return score
+    }
+
     // --- Internal Merging, Filtering & Sorting ---
 
     private fun mergeAndFilter(
         buckets: List<List<VideoItem>>,
-        filter: SearchFilter
+        filter: SearchFilter,
+        dislikedIds: Set<String>
     ): List<VideoItem> {
         val normalizedExclusions = filter.excludedTags.map { it.lowercase().trim() }.toSet()
-
-        // 1. Interleave round-robin so top results from every site appear near the top
         val interleaved = roundRobinInterleave(buckets)
 
-        // 2. Deduplicate and apply local metadata filters
         val filtered = interleaved
             .distinctBy { it.id }
             .filter { video ->
+                if (video.id in dislikedIds) return@filter false
+
                 val matchesMinDuration = video.durationSeconds == 0 ||
                     video.durationSeconds >= filter.minDurationSeconds
 
@@ -168,7 +306,6 @@ class VideoRepository(
                 matchesMinDuration && matchesMaxDuration && !hasExcludedTag
             }
 
-        // 3. Apply requested sort order
         return when (filter.sortOrder) {
             SortOrder.RELEVANCE -> filtered
             SortOrder.LONGEST -> filtered.sortedByDescending { it.durationSeconds }
@@ -191,5 +328,16 @@ class VideoRepository(
             }
         }
         return result
+    }
+
+    companion object {
+        private val TITLE_STOP_WORDS = setOf(
+            "with", "from", "that", "this", "have", "your", "what", "when",
+            "where", "which", "their", "there", "about", "after", "before",
+            "into", "over", "under", "very", "just", "more", "some", "such",
+            "only", "other", "than", "then", "them", "these", "those", "will",
+            "video", "videos", "watch", "free", "full", "part", "episode",
+            "1080p", "720p", "480p", "porn", "sex", "xxx", "hentai"
+        )
     }
 }

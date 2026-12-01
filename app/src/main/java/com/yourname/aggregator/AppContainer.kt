@@ -32,7 +32,6 @@ class AppContainer(context: Context) {
                 PornhatProvider(),
                 MuchoHentaiProvider(),
                 HentaiHavenProvider()
-                // Add new *Provider() instances here anytime
             )
         )
     }
@@ -41,7 +40,8 @@ class AppContainer(context: Context) {
         VideoRepository(
             registry = providerRegistry,
             favoriteDao = database.favoriteDao(),
-            preferenceDao = database.preferenceDao()
+            preferenceDao = database.preferenceDao(),
+            recommendationDao = database.recommendationDao()
         )
     }
 }

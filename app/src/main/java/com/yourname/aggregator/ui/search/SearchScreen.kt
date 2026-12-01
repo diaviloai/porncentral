@@ -56,6 +56,7 @@ fun SearchScreen(
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+    val reactions by viewModel.reactions.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
 
     var showFilterSheet by remember { mutableStateOf(false) }
@@ -155,8 +156,11 @@ fun SearchScreen(
                             VideoCard(
                                 video = video,
                                 isFavorite = video.id in favoriteIds,
+                                reaction = reactions[video.id] ?: 0,
                                 onVideoClick = onVideoClick,
-                                onFavoriteClick = { viewModel.toggleFavorite(it) }
+                                onFavoriteClick = { viewModel.toggleFavorite(it) },
+                                onThumbsUpClick = { viewModel.rateVideo(it, 1) },
+                                onThumbsDownClick = { viewModel.rateVideo(it, -1) }
                             )
                         }
 

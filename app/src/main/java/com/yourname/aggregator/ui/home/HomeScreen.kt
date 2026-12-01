@@ -57,6 +57,7 @@ fun HomeScreen(
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+    val reactions by viewModel.reactions.collectAsStateWithLifecycle()
     val keywords by viewModel.activeKeywords.collectAsStateWithLifecycle()
 
     var showFilterSheet by remember { mutableStateOf(false) }
@@ -67,7 +68,7 @@ fun HomeScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("For You", fontWeight = FontWeight.Bold)
+                        Text("Home", fontWeight = FontWeight.Bold)
                         Text(
                             text = if (keywords.isEmpty()) "Trending across sites" else "Based on ${keywords.size} saved tags",
                             style = MaterialTheme.typography.labelSmall,
@@ -157,8 +158,11 @@ fun HomeScreen(
                             VideoCard(
                                 video = video,
                                 isFavorite = video.id in favoriteIds,
+                                reaction = reactions[video.id] ?: 0,
                                 onVideoClick = onVideoClick,
-                                onFavoriteClick = { viewModel.toggleFavorite(it) }
+                                onFavoriteClick = { viewModel.toggleFavorite(it) },
+                                onThumbsUpClick = { viewModel.rateVideo(it, 1) },
+                                onThumbsDownClick = { viewModel.rateVideo(it, -1) }
                             )
                         }
 

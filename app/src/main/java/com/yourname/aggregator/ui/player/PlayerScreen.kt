@@ -27,7 +27,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -105,8 +109,8 @@ fun PlayerScreen(
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
+    val reaction by viewModel.reaction.collectAsStateWithLifecycle()
 
-    // Prevents re-triggering stream sniffing if ExoPlayer fell back to WebView after an error
     var sniffAttempted by remember(video.id) { mutableStateOf(false) }
 
     Scaffold(
@@ -129,6 +133,20 @@ fun PlayerScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { viewModel.rateVideo(1) }) {
+                        Icon(
+                            imageVector = if (reaction == 1) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                            contentDescription = "Thumbs up",
+                            tint = if (reaction == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(onClick = { viewModel.rateVideo(-1) }) {
+                        Icon(
+                            imageVector = if (reaction == -1) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                            contentDescription = "Thumbs down",
+                            tint = if (reaction == -1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     if ((uiState as? PlayerUiState.Ready)?.source is StreamSource.DirectStream) {
                         IconButton(onClick = { viewModel.switchToWebFallback() }) {
                             Icon(
@@ -191,7 +209,7 @@ fun PlayerScreen(
                     is StreamSource.WebFallback -> {
                         AdBlockingWebView(
                             pageUrl = source.pageUrl,
-                            enableStreamSniffing = !sniffAttempted && video.sourceId != "tsumino",
+                            enableStreamSniffing = !sniffAttempted,
                             onStreamSniffed = { streamUrl, headers ->
                                 sniffAttempted = true
                                 viewModel.promoteToDirectStream(streamUrl, headers)

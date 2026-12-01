@@ -31,6 +31,10 @@ class PlayerViewModel(
         .map { ids -> video.id in ids }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val reaction: StateFlow<Int> = repository.observeReactions()
+        .map { map -> map[video.id] ?: 0 }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     init {
         resolve()
     }
@@ -43,7 +47,6 @@ class PlayerViewModel(
         }
     }
 
-    /** Called when the WebView intercepts a live .m3u8 or .mp4 stream URL during page load. */
     fun promoteToDirectStream(streamUrl: String, headers: Map<String, String>) {
         val current = (_uiState.value as? PlayerUiState.Ready)?.source
         if (current is StreamSource.DirectStream) return
@@ -63,6 +66,12 @@ class PlayerViewModel(
     fun toggleFavorite() {
         viewModelScope.launch {
             repository.toggleFavorite(video)
+        }
+    }
+
+    fun rateVideo(targetReaction: Int) {
+        viewModelScope.launch {
+            repository.rateVideo(video, targetReaction)
         }
     }
 

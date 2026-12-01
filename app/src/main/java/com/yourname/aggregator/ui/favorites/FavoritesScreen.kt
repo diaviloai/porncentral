@@ -44,6 +44,7 @@ fun FavoritesScreen(
     )
 
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val reactions by viewModel.reactions.collectAsStateWithLifecycle()
     val filterQuery by viewModel.filterQuery.collectAsStateWithLifecycle()
 
     Scaffold(
@@ -103,8 +104,11 @@ fun FavoritesScreen(
                         VideoCard(
                             video = video,
                             isFavorite = true,
+                            reaction = reactions[video.id] ?: 0,
                             onVideoClick = onVideoClick,
-                            onFavoriteClick = { viewModel.removeFavorite(it) }
+                            onFavoriteClick = { viewModel.removeFavorite(it) },
+                            onThumbsUpClick = { viewModel.rateVideo(it, 1) },
+                            onThumbsDownClick = { viewModel.rateVideo(it, -1) }
                         )
                     }
                 }

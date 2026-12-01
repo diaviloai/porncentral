@@ -6,10 +6,12 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -22,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -32,6 +35,7 @@ import com.yourname.aggregator.core.model.VideoItem
 import com.yourname.aggregator.ui.favorites.FavoritesScreen
 import com.yourname.aggregator.ui.home.HomeScreen
 import com.yourname.aggregator.ui.player.PlayerScreen
+import com.yourname.aggregator.ui.recommended.RecommendedScreen
 import com.yourname.aggregator.ui.search.SearchScreen
 import com.yourname.aggregator.ui.settings.SettingsScreen
 
@@ -42,6 +46,7 @@ private enum class TopLevelRoute(
     val unselectedIcon: ImageVector
 ) {
     HOME("home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
+    RECOMMENDED("recommended", "For You", Icons.Filled.ThumbUp, Icons.Outlined.ThumbUp),
     SEARCH("search", "Search", Icons.Filled.Search, Icons.Outlined.Search),
     FAVORITES("favorites", "Favorites", Icons.Filled.Favorite, Icons.Outlined.FavoriteBorder),
     SETTINGS("settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
@@ -58,7 +63,6 @@ fun AppNavHost(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
-    // Holds the currently selected video cleanly without URL-encoding route args
     var activeVideo by remember { mutableStateOf<VideoItem?>(null) }
 
     val openVideo: (VideoItem) -> Unit = { video ->
@@ -92,7 +96,13 @@ fun AppNavHost(
                                     contentDescription = destination.label
                                 )
                             },
-                            label = { Text(destination.label) }
+                            label = {
+                                Text(
+                                    text = destination.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         )
                     }
                 }
@@ -106,6 +116,13 @@ fun AppNavHost(
         ) {
             composable(TopLevelRoute.HOME.route) {
                 HomeScreen(
+                    container = container,
+                    onVideoClick = openVideo
+                )
+            }
+
+            composable(TopLevelRoute.RECOMMENDED.route) {
+                RecommendedScreen(
                     container = container,
                     onVideoClick = openVideo
                 )

@@ -37,6 +37,9 @@ class HomeViewModel(
     val favoriteIds: StateFlow<Set<String>> = repository.observeFavoriteIds()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    val reactions: StateFlow> = repository.observeReactions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
     val activeKeywords: StateFlow<List<String>> = preferenceDao.observeKeywords()
         .map { list -> list.map { it.keyword } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -95,6 +98,17 @@ class HomeViewModel(
     fun toggleFavorite(video: VideoItem) {
         viewModelScope.launch {
             repository.toggleFavorite(video)
+        }
+    }
+
+    fun rateVideo(video: VideoItem, reaction: Int) {
+        viewModelScope.launch {
+            repository.rateVideo(video, reaction)
+            if (reaction < 0) {
+                _uiState.update { current ->
+                    current.copy(videos = current.videos.filterNot { it.id == video.id })
+                }
+            }
         }
     }
 
