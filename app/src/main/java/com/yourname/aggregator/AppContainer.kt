@@ -4,11 +4,10 @@ import android.content.Context
 import com.yourname.aggregator.core.network.NetworkClient
 import com.yourname.aggregator.data.local.AppDatabase
 import com.yourname.aggregator.data.providers.ProviderRegistry
-import com.yourname.aggregator.data.providers.impl.BellesaProvider
-import com.yourname.aggregator.data.providers.impl.HentaiTvProvider
+import com.yourname.aggregator.data.providers.impl.HanimeProvider
+import com.yourname.aggregator.data.providers.impl.HentaiHavenProvider
 import com.yourname.aggregator.data.providers.impl.PornhatProvider
 import com.yourname.aggregator.data.providers.impl.PornhubProvider
-import com.yourname.aggregator.data.providers.impl.TsuminoProvider
 import com.yourname.aggregator.data.providers.impl.XHamsterProvider
 import com.yourname.aggregator.data.providers.impl.XVideosProvider
 import com.yourname.aggregator.data.providers.impl.XnxxProvider
@@ -30,10 +29,9 @@ class AppContainer(context: Context) {
                 XVideosProvider(),
                 XHamsterProvider(),
                 XnxxProvider(),
-                BellesaProvider(),
                 PornhatProvider(),
-                HentaiTvProvider(),
-                TsuminoProvider()
+                HanimeProvider(),
+                HentaiHavenProvider()
                 // Add new *Provider() instances here anytime
             )
         )
