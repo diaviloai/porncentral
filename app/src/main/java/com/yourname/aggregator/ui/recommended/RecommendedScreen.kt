@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yourname.aggregator.AppContainer
 import com.yourname.aggregator.core.model.VideoItem
+import com.yourname.aggregator.data.local.reactionFor
 import com.yourname.aggregator.ui.components.FilterBottomSheet
 import com.yourname.aggregator.ui.components.VideoCard
 
@@ -177,7 +178,7 @@ fun RecommendedScreen(
                             VideoCard(
                                 video = video,
                                 isFavorite = video.id in favoriteIds,
-                                reaction = reactions[video.id] ?: 0,
+                                reaction = reactions.reactionFor(video.id),
                                 onVideoClick = onVideoClick,
                                 onFavoriteClick = { viewModel.toggleFavorite(it) },
                                 onThumbsUpClick = { viewModel.rateVideo(it, 1) },

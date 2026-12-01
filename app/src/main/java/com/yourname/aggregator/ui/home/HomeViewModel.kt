@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.yourname.aggregator.core.model.SearchFilter
 import com.yourname.aggregator.core.model.VideoItem
 import com.yourname.aggregator.data.local.PreferenceDao
+import com.yourname.aggregator.data.local.VideoReactionEntity
 import com.yourname.aggregator.data.repository.VideoRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,8 +38,8 @@ class HomeViewModel(
     val favoriteIds: StateFlow<Set<String>> = repository.observeFavoriteIds()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
-    val reactions: StateFlow> = repository.observeReactions()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    val reactions: StateFlow<List<VideoReactionEntity>> = repository.observeReactions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val activeKeywords: StateFlow<List<String>> = preferenceDao.observeKeywords()
         .map { list -> list.map { it.keyword } }

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.yourname.aggregator.core.model.StreamSource
 import com.yourname.aggregator.core.model.VideoItem
+import com.yourname.aggregator.data.local.reactionFor
 import com.yourname.aggregator.data.repository.VideoRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,7 +33,7 @@ class PlayerViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val reaction: StateFlow<Int> = repository.observeReactions()
-        .map { map -> map[video.id] ?: 0 }
+        .map { list -> list.reactionFor(video.id) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     init {

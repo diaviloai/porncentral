@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.yourname.aggregator.core.model.SearchFilter
 import com.yourname.aggregator.core.model.VideoItem
+import com.yourname.aggregator.data.local.VideoReactionEntity
 import com.yourname.aggregator.data.repository.VideoRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,8 +37,8 @@ class SearchViewModel(
     val favoriteIds: StateFlow<Set<String>> = repository.observeFavoriteIds()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
-    val reactions: StateFlow> = repository.observeReactions()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    val reactions: StateFlow<List<VideoReactionEntity>> = repository.observeReactions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var activeSearchJob: Job? = null
 

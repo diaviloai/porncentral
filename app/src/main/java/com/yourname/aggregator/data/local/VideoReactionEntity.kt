@@ -11,3 +11,6 @@ data class VideoReactionEntity(
     val reaction: Int,
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+fun List<VideoReactionEntity>.reactionFor(videoId: String): Int =
+    firstOrNull { it.videoId == videoId }?.reaction ?: 0

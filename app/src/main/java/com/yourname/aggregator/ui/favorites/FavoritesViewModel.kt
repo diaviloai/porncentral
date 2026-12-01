@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.yourname.aggregator.core.model.VideoItem
+import com.yourname.aggregator.data.local.VideoReactionEntity
 import com.yourname.aggregator.data.repository.VideoRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,8 +21,8 @@ class FavoritesViewModel(
     private val _filterQuery = MutableStateFlow("")
     val filterQuery: StateFlow<String> = _filterQuery.asStateFlow()
 
-    val reactions: StateFlow> = repository.observeReactions()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    val reactions: StateFlow<List<VideoReactionEntity>> = repository.observeReactions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val favorites: StateFlow<List<VideoItem>> = combine(
         repository.observeFavorites(),

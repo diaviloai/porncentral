@@ -110,10 +110,6 @@ class VideoRepository(
         AggregatedResult(videos = merged, failedSources = failedSources)
     }
 
-    /**
-     * Generates a personalized feed using tags learned from Thumbs Up reactions.
-     * Ranks returned videos by affinity to the user's liked tag scores.
-     */
     suspend fun getRecommendedFeed(
         page: Int = 1,
         filter: SearchFilter = SearchFilter()
@@ -128,7 +124,6 @@ class VideoRepository(
             .map { it.lowercase() }
             .toSet()
 
-        // Pick top 2 highest-scored tags plus 1 rotating tag from the remaining top pool
         val primaryTags = topTags.take(2).map { it.tag }
         val exploratoryTag = topTags.drop(2).shuffled().take(1).map { it.tag }
         val queryTags = (primaryTags + exploratoryTag).distinct()
@@ -202,18 +197,12 @@ class VideoRepository(
 
     // --- Thumbs Up / Thumbs Down Reactions & Tag Learning ---
 
-    fun observeReactions(): Flow> =
-        recommendationDao.observeAllReactions().map { list ->
-            list.associate { it.videoId to it.reaction }
-        }
+    fun observeReactions(): Flow<List<VideoReactionEntity>> =
+        recommendationDao.observeAllReactions()
 
     fun observeTopLikedTags(limit: Int = 15): Flow<List<TagScoreEntity>> =
         recommendationDao.observeTopPositiveTags(limit)
 
-    /**
-     * Applies [targetReaction] (1 = Thumbs Up, -1 = Thumbs Down).
-     * Tapping the already-active reaction removes it and reverses its tag score delta.
-     */
     suspend fun rateVideo(video: VideoItem, targetReaction: Int) = withContext(Dispatchers.IO) {
         val existingReaction = recommendationDao.getReaction(video.id)?.reaction ?: 0
         val newReaction = if (existingReaction == targetReaction) 0 else targetReaction
@@ -251,8 +240,6 @@ class VideoRepository(
             return explicitTags.distinct().take(10)
         }
 
-        // Fallback when a site's search card didn't include explicit tag chips:
-        // extract meaningful keywords from the video title
         return video.title
             .lowercase()
             .replace(Regex("""[^a-z0-9\s-]"""), " ")
