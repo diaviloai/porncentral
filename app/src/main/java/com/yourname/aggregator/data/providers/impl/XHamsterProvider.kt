@@ -15,16 +15,29 @@ class XHamsterProvider : SiteProvider {
     override val displayName: String = "xHamster"
     override val baseUrl: String = "https://xhamster.com"
 
+    private val desktopHeaders = mapOf(
+        "User-Agent" to NetworkClient.DESKTOP_USER_AGENT,
+        "Cookie" to "age_verified=1"
+    )
+
     override suspend fun search(query: String, page: Int): List<VideoItem> {
-        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.toString())
+        val encoded = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8.toString())
         val url = "$baseUrl/search/$encoded?page=$page"
-        val doc = SafeFetch.fetchDocument(url = url, referer = "$baseUrl/")
+        val doc = SafeFetch.fetchDocument(
+            url = url,
+            referer = "$baseUrl/",
+            extraHeaders = desktopHeaders
+        )
         return parseCards(doc)
     }
 
     override suspend fun getTrending(page: Int): List<VideoItem> {
-        val url = "$baseUrl/best/weekly?page=$page"
-        val doc = SafeFetch.fetchDocument(url = url, referer = "$baseUrl/")
+        val url = if (page <= 1) "$baseUrl/" else "$baseUrl/$page"
+        val doc = SafeFetch.fetchDocument(
+            url = url,
+            referer = "$baseUrl/",
+            extraHeaders = desktopHeaders
+        )
         return parseCards(doc)
     }
 
@@ -33,7 +46,7 @@ class XHamsterProvider : SiteProvider {
         val html = SafeFetch.fetchText(
             url = desktopUrl,
             referer = "$baseUrl/",
-            extraHeaders = mapOf("User-Agent" to NetworkClient.DESKTOP_USER_AGENT)
+            extraHeaders = desktopHeaders
         )
 
         val qualityRegex = Regex(""""(?:720p|480p|1080p|240p|url|fallback)"\s*:\s*"(https?:\\?/\\?/[^"]+\.(?:m3u8|mp4)[^"]*)"""")
@@ -60,23 +73,23 @@ class XHamsterProvider : SiteProvider {
                 )
             )
         } else {
-            StreamSource.WebFallback(videoPageUrl)
+            StreamSource.WebFallback(desktopUrl)
         }
     }
 
     private fun parseCards(doc: Document): List<VideoItem> {
-        val cards = doc.select("div.thumb-list__item, div.video-thumb")
-        return cards.mapNotNull { card ->
-            val linkEl = card.selectFirst("a.video-thumb__image-container, a.video-thumb-info__name, a[href*=/videos/]")
-                ?: return@mapNotNull null
-            val pageUrl = linkEl.absUrl("href")
-            if (pageUrl.isBlank()) return@mapNotNull null
+        val links = doc.select("a[href*=/videos/]")
+        val seenUrls = HashSet<String>()
+        val results = mutableListOf<VideoItem>()
 
-            val titleEl = card.selectFirst("a.video-thumb-info__name, img")
-            val title = titleEl?.let { el ->
-                el.attr("alt").ifBlank { el.attr("title").ifBlank { el.text() } }
-            }?.trim().orEmpty()
-            if (title.isBlank()) return@mapNotNull null
+        for (link in links) {
+            val pageUrl = link.absUrl("href").substringBefore("#").substringBefore("?")
+            if (pageUrl.isBlank() || !seenUrls.add(pageUrl)) continue
+
+            val card = link.parents().firstOrNull { parent ->
+                parent.attr("data-video-id").isNotBlank() ||
+                    parent.className().contains("thumb", ignoreCase = true)
+            } ?: link.parent() ?: link
 
             val imgEl = card.selectFirst("img")
             val thumb = listOf("data-src", "src")
@@ -84,22 +97,33 @@ class XHamsterProvider : SiteProvider {
                     imgEl?.absUrl(attr)?.takeIf { it.startsWith("http") }
                 }.orEmpty()
 
-            val durationText = card.selectFirst("div.thumb-image-container__duration, time, .duration")
-                ?.text()?.trim().orEmpty()
+            val title = card.selectFirst("a.video-thumb-info__name, [class*=info__name]")?.text()
+                .orEmpty()
+                .ifBlank { link.attr("title") }
+                .ifBlank { imgEl?.attr("alt").orEmpty() }
+                .ifBlank { link.text() }
+                .trim()
 
+            if (title.isBlank() || thumb.isBlank()) continue
+
+            val durationText = card.selectFirst("[class*=duration], time")?.text()?.trim().orEmpty()
             val rawId = card.attr("data-video-id")
                 .ifBlank { pageUrl.hashCode().toUInt().toString(16) }
 
-            VideoItem(
-                id = "${id}_$rawId",
-                sourceId = id,
-                sourceName = displayName,
-                title = title,
-                pageUrl = pageUrl,
-                thumbnailUrl = thumb,
-                durationSeconds = SiteProvider.parseDurationToSeconds(durationText),
-                durationFormatted = durationText
+            results.add(
+                VideoItem(
+                    id = "${id}_$rawId",
+                    sourceId = id,
+                    sourceName = displayName,
+                    title = title,
+                    pageUrl = pageUrl,
+                    thumbnailUrl = thumb,
+                    durationSeconds = SiteProvider.parseDurationToSeconds(durationText),
+                    durationFormatted = durationText
+                )
             )
         }
+
+        return results
     }
 }

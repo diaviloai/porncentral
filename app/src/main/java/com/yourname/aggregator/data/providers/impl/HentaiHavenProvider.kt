@@ -18,9 +18,9 @@ class HentaiHavenProvider : SiteProvider {
     override suspend fun search(query: String, page: Int): List<VideoItem> {
         val encoded = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8.toString())
         val url = if (page <= 1) {
-            "$baseUrl/?s=$encoded&post_type=wp-manga"
+            "$baseUrl/?s=$encoded"
         } else {
-            "$baseUrl/page/$page/?s=$encoded&post_type=wp-manga"
+            "$baseUrl/page/$page/?s=$encoded"
         }
         val doc = SafeFetch.fetchDocument(
             url = url,
@@ -31,11 +31,7 @@ class HentaiHavenProvider : SiteProvider {
     }
 
     override suspend fun getTrending(page: Int): List<VideoItem> {
-        val url = if (page <= 1) {
-            "$baseUrl/watch/?m_orderby=views"
-        } else {
-            "$baseUrl/watch/page/$page/?m_orderby=views"
-        }
+        val url = if (page <= 1) "$baseUrl/" else "$baseUrl/page/$page/"
         val doc = SafeFetch.fetchDocument(
             url = url,
             referer = "$baseUrl/",
@@ -70,29 +66,34 @@ class HentaiHavenProvider : SiteProvider {
     }
 
     private fun parseCards(doc: Document): List<VideoItem> {
-        val cards = doc.select("div.page-item-detail, div.c-tabs-item__content, div.video-item")
+        val ignoredSegments = setOf("/genre/", "/tag/", "/category/", "/page/", "/wp-", "/author/", "/feed", "/series/")
+        val seenUrls = HashSet<String>()
         val results = mutableListOf<VideoItem>()
 
-        for (card in cards) {
-            val linkEl = card.selectFirst("div.item-thumb a, div.tab-thumb a, h3 a, h4 a, a[href*=/watch/]")
-                ?: continue
-            val pageUrl = linkEl.absUrl("href").substringBefore("#")
-            if (pageUrl.isBlank()) continue
+        for (link in doc.select("a:has(img)")) {
+            val pageUrl = link.absUrl("href").substringBefore("#").substringBefore("?")
+            if (!pageUrl.startsWith(baseUrl)) continue
+            if (pageUrl.trimEnd('/') == baseUrl.trimEnd('/')) continue
+            if (ignoredSegments.any { pageUrl.contains(it, ignoreCase = true) }) continue
+            if (!seenUrls.add(pageUrl)) continue
 
-            val imgEl = card.selectFirst("img")
-            val title = card.selectFirst("h3 a, h4 a, div.post-title a")?.text()?.trim()
-                .orEmpty()
-                .ifBlank { linkEl.attr("title").ifBlank { imgEl?.attr("alt").orEmpty() }.trim() }
-            if (title.isBlank()) continue
-
+            val imgEl = link.selectFirst("img")
             val thumb = listOf("data-src", "data-lazy-src", "data-original", "src")
                 .firstNotNullOfOrNull { attr ->
                     imgEl?.absUrl(attr)?.takeIf { it.startsWith("http") && !it.startsWith("data:") }
                 }.orEmpty()
+            if (thumb.isBlank()) continue
 
-            val tags = card.select("div.mg_genres a, div.genres-content a")
-                .map { it.text().trim() }
-                .filter { it.isNotEmpty() }
+            val cardRoot = link.parents().firstOrNull { parent ->
+                parent.tagName() in setOf("article", "li") ||
+                    parent.className().contains("item", ignoreCase = true)
+            } ?: link.parent() ?: link
+
+            val title = link.attr("title")
+                .ifBlank { imgEl?.attr("alt").orEmpty() }
+                .ifBlank { cardRoot.selectFirst("h2, h3, h4, .post-title, .title")?.text().orEmpty() }
+                .trim()
+            if (title.isBlank()) continue
 
             results.add(
                 VideoItem(
@@ -101,12 +102,11 @@ class HentaiHavenProvider : SiteProvider {
                     sourceName = displayName,
                     title = title,
                     pageUrl = pageUrl,
-                    thumbnailUrl = thumb,
-                    tags = tags
+                    thumbnailUrl = thumb
                 )
             )
         }
 
-        return results.distinctBy { it.pageUrl }
+        return results
     }
 }

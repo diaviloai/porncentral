@@ -15,16 +15,29 @@ class PornhubProvider : SiteProvider {
     override val displayName: String = "Pornhub"
     override val baseUrl: String = "https://www.pornhub.com"
 
+    private val desktopHeaders = mapOf(
+        "User-Agent" to NetworkClient.DESKTOP_USER_AGENT,
+        "Cookie" to "accessAgeDisclaimerPH=1; platform=pc"
+    )
+
     override suspend fun search(query: String, page: Int): List<VideoItem> {
-        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.toString())
+        val encoded = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8.toString())
         val url = "$baseUrl/video/search?search=$encoded&page=$page"
-        val doc = SafeFetch.fetchDocument(url = url, referer = "$baseUrl/")
+        val doc = SafeFetch.fetchDocument(
+            url = url,
+            referer = "$baseUrl/",
+            extraHeaders = desktopHeaders
+        )
         return parseCards(doc)
     }
 
     override suspend fun getTrending(page: Int): List<VideoItem> {
         val url = "$baseUrl/video?page=$page"
-        val doc = SafeFetch.fetchDocument(url = url, referer = "$baseUrl/")
+        val doc = SafeFetch.fetchDocument(
+            url = url,
+            referer = "$baseUrl/",
+            extraHeaders = desktopHeaders
+        )
         return parseCards(doc)
     }
 
@@ -33,10 +46,9 @@ class PornhubProvider : SiteProvider {
         val html = SafeFetch.fetchText(
             url = desktopUrl,
             referer = "$baseUrl/",
-            extraHeaders = mapOf("User-Agent" to NetworkClient.DESKTOP_USER_AGENT)
+            extraHeaders = desktopHeaders
         )
 
-        // Match JSON-escaped or plain videoUrl / quality_720p / .m3u8 / .mp4 definitions
         val jsonUrlRegex = Regex(""""(?:videoUrl|quality_1080p|quality_720p|quality_480p)"\s*:\s*"(https?:\\?/\\?/[^"]+)"""")
         val genericStreamRegex = Regex("""(https?:\\?/\\?/[^"'\s\\<>]+\.(?:m3u8|mp4)(?:\?[^"'\s\\<>]*)?)""")
 
@@ -61,21 +73,23 @@ class PornhubProvider : SiteProvider {
                 )
             )
         } else {
-            StreamSource.WebFallback(videoPageUrl)
+            StreamSource.WebFallback(desktopUrl)
         }
     }
 
     private fun parseCards(doc: Document): List<VideoItem> {
-        val cards = doc.select("li.pcVideoListItem, div.videoblock")
-        return cards.mapNotNull { card ->
-            val linkEl = card.selectFirst("a[href*=/view_video.php]") ?: return@mapNotNull null
-            val pageUrl = linkEl.absUrl("href")
-            if (pageUrl.isBlank()) return@mapNotNull null
+        val cards = doc.select("li.pcVideoListItem, div.videoblock, li[data-video-vkey]")
+        val results = mutableListOf<VideoItem>()
+
+        for (card in cards) {
+            val linkEl = card.selectFirst("a[href*=/view_video.php]") ?: continue
+            val pageUrl = linkEl.absUrl("href").substringBefore("#")
+            if (pageUrl.isBlank()) continue
 
             val title = card.selectFirst("span.title a, a[title]")?.let { el ->
                 el.attr("title").ifBlank { el.text() }
             }?.trim().orEmpty()
-            if (title.isBlank()) return@mapNotNull null
+            if (title.isBlank()) continue
 
             val imgEl = card.selectFirst("img")
             val thumb = listOf("data-mediumthumb", "data-thumb_url", "data-src", "src")
@@ -84,23 +98,26 @@ class PornhubProvider : SiteProvider {
                 }.orEmpty()
 
             val preview = imgEl?.attr("data-mediabook")?.takeIf { it.startsWith("http") }
-
             val durationText = card.selectFirst("var.duration, .duration")?.text()?.trim().orEmpty()
             val vkey = card.attr("data-video-vkey").ifBlank {
                 pageUrl.substringAfter("viewkey=", "").substringBefore("&")
             }.ifBlank { pageUrl.hashCode().toUInt().toString(16) }
 
-            VideoItem(
-                id = "${id}_$vkey",
-                sourceId = id,
-                sourceName = displayName,
-                title = title,
-                pageUrl = pageUrl,
-                thumbnailUrl = thumb,
-                previewVideoUrl = preview,
-                durationSeconds = SiteProvider.parseDurationToSeconds(durationText),
-                durationFormatted = durationText
+            results.add(
+                VideoItem(
+                    id = "${id}_$vkey",
+                    sourceId = id,
+                    sourceName = displayName,
+                    title = title,
+                    pageUrl = pageUrl,
+                    thumbnailUrl = thumb,
+                    previewVideoUrl = preview,
+                    durationSeconds = SiteProvider.parseDurationToSeconds(durationText),
+                    durationFormatted = durationText
+                )
             )
         }
+
+        return results.distinctBy { it.id }
     }
 }
