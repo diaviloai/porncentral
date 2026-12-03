@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -60,6 +61,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -79,6 +81,8 @@ private val BLOCKED_AD_HOSTS = listOf(
     "googlesyndication.com",
     "adservice.google",
     "exoclick.com",
+    "exosrv.com",
+    "realsrv.com",
     "trafficjunky.net",
     "juicyads.com",
     "popads.net",
@@ -86,9 +90,17 @@ private val BLOCKED_AD_HOSTS = listOf(
     "propellerads.com",
     "adsterra.com",
     "hilltopads.net",
+    "tsyndicate.com",
+    "magsrv.com",
+    "bidgear.com",
     "bongacams.com",
     "chaturbate.com",
     "livejasmin.com"
+)
+
+private val AD_STREAM_KEYWORDS = listOf(
+    "preview", "thumb", "sprite", "banner", "preroll", "pre-roll",
+    "vast", "promo", "commercial", "outstream", "adserver", "intro_ad"
 )
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -108,10 +120,11 @@ fun PlayerScreen(
     )
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val ignoredStreamUrls by viewModel.ignoredStreamUrls.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
     val reaction by viewModel.reaction.collectAsStateWithLifecycle()
 
-    var sniffAttempted by remember(video.id) { mutableStateOf(false) }
+    var manualWebViewLock by remember(video.id) { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
@@ -133,6 +146,23 @@ fun PlayerScreen(
                     }
                 },
                 actions = {
+                    if ((uiState as? PlayerUiState.Ready)?.source is StreamSource.DirectStream) {
+                        IconButton(onClick = { viewModel.rejectCurrentStreamAndSniffNext() }) {
+                            Icon(
+                                imageVector = Icons.Filled.SkipNext,
+                                contentDescription = "Skip ad / find next stream"
+                            )
+                        }
+                        IconButton(onClick = {
+                            manualWebViewLock = true
+                            viewModel.switchToWebFallback()
+                        }) {
+                            Icon(
+                                imageVector = Icons.Filled.Language,
+                                contentDescription = "Open in WebView"
+                            )
+                        }
+                    }
                     IconButton(onClick = { viewModel.rateVideo(1) }) {
                         Icon(
                             imageVector = if (reaction == 1) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
@@ -146,14 +176,6 @@ fun PlayerScreen(
                             contentDescription = "Thumbs down",
                             tint = if (reaction == -1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                         )
-                    }
-                    if ((uiState as? PlayerUiState.Ready)?.source is StreamSource.DirectStream) {
-                        IconButton(onClick = { viewModel.switchToWebFallback() }) {
-                            Icon(
-                                imageVector = Icons.Filled.Language,
-                                contentDescription = "Open in WebView"
-                            )
-                        }
                     }
                     IconButton(onClick = { viewModel.toggleFavorite() }) {
                         Icon(
@@ -199,7 +221,8 @@ fun PlayerScreen(
                         ) {
                             DirectExoPlayerBox(
                                 stream = source,
-                                onPlaybackFailed = { viewModel.switchToWebFallback() }
+                                onPlaybackFailed = { viewModel.rejectCurrentStreamAndSniffNext() },
+                                onShortAdFinished = { viewModel.rejectCurrentStreamAndSniffNext() }
                             )
 
                             VideoDetailsSection(video = video)
@@ -209,9 +232,9 @@ fun PlayerScreen(
                     is StreamSource.WebFallback -> {
                         AdBlockingWebView(
                             pageUrl = source.pageUrl,
-                            enableStreamSniffing = !sniffAttempted,
+                            enableStreamSniffing = !manualWebViewLock && ignoredStreamUrls.size < 3,
+                            ignoredUrls = ignoredStreamUrls,
                             onStreamSniffed = { streamUrl, headers ->
-                                sniffAttempted = true
                                 viewModel.promoteToDirectStream(streamUrl, headers)
                             },
                             modifier = Modifier
@@ -229,7 +252,8 @@ fun PlayerScreen(
 @Composable
 private fun DirectExoPlayerBox(
     stream: StreamSource.DirectStream,
-    onPlaybackFailed: () -> Unit
+    onPlaybackFailed: () -> Unit,
+    onShortAdFinished: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -252,6 +276,16 @@ private fun DirectExoPlayerBox(
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 onPlaybackFailed()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    val durationMs = exoPlayer.duration
+                    // If a clip under 30 seconds just ended, it was almost certainly a pre-roll ad
+                    if (durationMs != C.TIME_UNSET && durationMs in 1L..29_999L) {
+                        onShortAdFinished()
+                    }
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -341,6 +375,7 @@ private fun VideoDetailsSection(video: VideoItem) {
 private fun AdBlockingWebView(
     pageUrl: String,
     enableStreamSniffing: Boolean,
+    ignoredUrls: Set<String>,
     onStreamSniffed: (String, Map<String, String>) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -408,7 +443,7 @@ private fun AdBlockingWebView(
                             )
                         }
 
-                        if (enableStreamSniffing && !handedOff && isPlayableStreamUrl(rawUrl)) {
+                        if (enableStreamSniffing && !handedOff && rawUrl !in ignoredUrls && isPlayableStreamUrl(rawUrl)) {
                             handedOff = true
                             val cookies = runCatching {
                                 CookieManager.getInstance().getCookie(pageUrl)
@@ -441,7 +476,7 @@ private fun AdBlockingWebView(
 private fun isPlayableStreamUrl(url: String): Boolean {
     val lower = url.lowercase()
     if (!lower.startsWith("http")) return false
-    if (lower.contains("preview") || lower.contains("thumb") || lower.contains("sprite") || lower.contains("banner")) {
+    if (AD_STREAM_KEYWORDS.any { keyword -> lower.contains(keyword) }) {
         return false
     }
     val path = lower.substringBefore("?")

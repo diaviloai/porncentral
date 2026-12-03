@@ -28,6 +28,9 @@ class PlayerViewModel(
     private val _uiState = MutableStateFlow<PlayerUiState>(PlayerUiState.Resolving)
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
+    private val _ignoredStreamUrls = MutableStateFlow<Set<String>>(emptySet())
+    val ignoredStreamUrls: StateFlow<Set<String>> = _ignoredStreamUrls.asStateFlow()
+
     val isFavorite: StateFlow<Boolean> = repository.observeFavoriteIds()
         .map { ids -> video.id in ids }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
@@ -44,11 +47,16 @@ class PlayerViewModel(
         viewModelScope.launch {
             _uiState.value = PlayerUiState.Resolving
             val resolved = repository.resolveStream(video)
-            _uiState.value = PlayerUiState.Ready(resolved)
+            if (resolved is StreamSource.DirectStream && resolved.url in _ignoredStreamUrls.value) {
+                _uiState.value = PlayerUiState.Ready(StreamSource.WebFallback(video.pageUrl))
+            } else {
+                _uiState.value = PlayerUiState.Ready(resolved)
+            }
         }
     }
 
     fun promoteToDirectStream(streamUrl: String, headers: Map<String, String>) {
+        if (streamUrl in _ignoredStreamUrls.value) return
         val current = (_uiState.value as? PlayerUiState.Ready)?.source
         if (current is StreamSource.DirectStream) return
 
@@ -58,6 +66,18 @@ class PlayerViewModel(
                 headers = headers
             )
         )
+    }
+
+    /**
+     * Blacklists the currently playing stream (e.g. a pre-roll ad clip) and drops back
+     * into WebView sniffing so the next stream URL (the real episode) gets captured.
+     */
+    fun rejectCurrentStreamAndSniffNext() {
+        val current = (_uiState.value as? PlayerUiState.Ready)?.source
+        if (current is StreamSource.DirectStream) {
+            _ignoredStreamUrls.value = _ignoredStreamUrls.value + current.url
+        }
+        _uiState.value = PlayerUiState.Ready(StreamSource.WebFallback(video.pageUrl))
     }
 
     fun switchToWebFallback() {

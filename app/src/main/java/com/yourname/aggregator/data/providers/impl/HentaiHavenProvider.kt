@@ -2,6 +2,7 @@ package com.yourname.aggregator.data.providers.impl
 
 import com.yourname.aggregator.core.model.StreamSource
 import com.yourname.aggregator.core.model.VideoItem
+import com.yourname.aggregator.core.network.IframeStreamExtractor
 import com.yourname.aggregator.core.network.NetworkClient
 import com.yourname.aggregator.core.network.SafeFetch
 import com.yourname.aggregator.data.providers.SiteProvider
@@ -41,22 +42,25 @@ class HentaiHavenProvider : SiteProvider {
     }
 
     override suspend fun resolveStream(videoPageUrl: String): StreamSource {
+        val headers = mapOf("User-Agent" to NetworkClient.DESKTOP_USER_AGENT)
         val html = SafeFetch.fetchText(
             url = videoPageUrl,
             referer = "$baseUrl/",
-            extraHeaders = mapOf("User-Agent" to NetworkClient.DESKTOP_USER_AGENT)
+            extraHeaders = headers
         )
 
-        val streamRegex = Regex("""(https?:\\?/\\?/[^"'\s\\<>]+\.(?:m3u8|mp4)(?:\?[^"'\s\\<>]*)?)""")
-        val streamUrl = streamRegex.findAll(html)
-            .map { it.groupValues[1].replace("\\/", "/") }
-            .firstOrNull { !it.contains("preview", ignoreCase = true) }
+        val extracted = IframeStreamExtractor.extractDirectStream(
+            pageUrl = videoPageUrl,
+            pageHtml = html,
+            headers = headers
+        )
 
-        return if (!streamUrl.isNullOrBlank()) {
+        return if (extracted != null) {
+            val (streamUrl, streamReferer) = extracted
             StreamSource.DirectStream(
                 url = streamUrl,
                 headers = mapOf(
-                    "Referer" to videoPageUrl,
+                    "Referer" to streamReferer,
                     "User-Agent" to NetworkClient.DESKTOP_USER_AGENT
                 )
             )
