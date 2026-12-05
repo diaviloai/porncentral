@@ -1,22 +1,23 @@
 package com.yourname.aggregator.data.local
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface PreferenceDao {
 
-    @Query("SELECT * FROM home_preferences ORDER BY addedAt DESC")
+    @Query("SELECT * FROM user_preferences ORDER BY keyword ASC")
     fun observeKeywords(): Flow<List<PreferenceEntity>>
 
-    @Upsert
-    suspend fun upsertKeyword(preference: PreferenceEntity)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertKeyword(entity: PreferenceEntity)
 
-    @Query("DELETE FROM home_preferences WHERE keyword = :keyword")
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertKeyword(entity: PreferenceEntity)
+
+    @Query("DELETE FROM user_preferences WHERE keyword = :keyword")
     suspend fun deleteKeyword(keyword: String)
-
-    @Query("DELETE FROM home_preferences")
-    suspend fun clearAll()
 }
