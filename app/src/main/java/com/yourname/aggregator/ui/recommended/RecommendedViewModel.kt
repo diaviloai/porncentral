@@ -11,7 +11,7 @@ import com.yourname.aggregator.data.repository.VideoRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -29,8 +29,19 @@ class RecommendedViewModel(
     private val repository: VideoRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(RecommendedUiState())
-    val uiState: StateFlow<RecommendedUiState> = _uiState.asStateFlow()
+    private val _rawUiState = MutableStateFlow(RecommendedUiState())
+
+    val viewedIds: StateFlow<Set<String>> = repository.observeViewedIds()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val uiState: StateFlow<RecommendedUiState> = combine(
+        _rawUiState,
+        viewedIds
+    ) { state, viewed ->
+        state.copy(
+            videos = state.videos.filterNot { it.id in viewed }
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RecommendedUiState(isLoading = true))
 
     val favoriteIds: StateFlow<Set<String>> = repository.observeFavoriteIds()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
@@ -47,15 +58,15 @@ class RecommendedViewModel(
 
     fun refresh() {
         viewModelScope.launch {
-            _uiState.update {
+            _rawUiState.update {
                 it.copy(
                     isLoading = true,
                     currentPage = 1,
                     failedSources = emptyList()
                 )
             }
-            val result = repository.getRecommendedFeed(page = 1, filter = _uiState.value.filter)
-            _uiState.update {
+            val result = repository.getRecommendedFeed(page = 1, filter = _rawUiState.value.filter)
+            _rawUiState.update {
                 it.copy(
                     videos = result.videos,
                     isLoading = false,
@@ -66,14 +77,14 @@ class RecommendedViewModel(
     }
 
     fun loadNextPage() {
-        val state = _uiState.value
+        val state = _rawUiState.value
         if (state.isLoading || state.isLoadingMore) return
 
         val nextPage = state.currentPage + 1
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true) }
+            _rawUiState.update { it.copy(isLoadingMore = true) }
             val result = repository.getRecommendedFeed(page = nextPage, filter = state.filter)
-            _uiState.update { current ->
+            _rawUiState.update { current ->
                 current.copy(
                     videos = (current.videos + result.videos).distinctBy { it.id },
                     currentPage = nextPage,
@@ -85,7 +96,7 @@ class RecommendedViewModel(
     }
 
     fun updateFilter(newFilter: SearchFilter) {
-        _uiState.update { it.copy(filter = newFilter) }
+        _rawUiState.update { it.copy(filter = newFilter) }
         refresh()
     }
 
@@ -95,11 +106,17 @@ class RecommendedViewModel(
         }
     }
 
+    fun markAsViewed(video: VideoItem) {
+        viewModelScope.launch {
+            repository.markAsViewed(video.id)
+        }
+    }
+
     fun rateVideo(video: VideoItem, reaction: Int) {
         viewModelScope.launch {
             repository.rateVideo(video, reaction)
             if (reaction < 0) {
-                _uiState.update { current ->
+                _rawUiState.update { current ->
                     current.copy(videos = current.videos.filterNot { it.id == video.id })
                 }
             }

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -32,8 +33,19 @@ class HomeViewModel(
     preferenceDao: PreferenceDao
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(HomeUiState())
-    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+    private val _rawUiState = MutableStateFlow(HomeUiState())
+
+    val viewedIds: StateFlow<Set<String>> = repository.observeViewedIds()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val uiState: StateFlow<HomeUiState> = combine(
+        _rawUiState,
+        viewedIds
+    ) { state, viewed ->
+        state.copy(
+            videos = state.videos.filterNot { it.id in viewed }
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState(isLoading = true))
 
     val favoriteIds: StateFlow<Set<String>> = repository.observeFavoriteIds()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
@@ -51,7 +63,7 @@ class HomeViewModel(
 
     fun refresh() {
         viewModelScope.launch {
-            _uiState.update {
+            _rawUiState.update {
                 it.copy(
                     isLoading = true,
                     currentPage = 1,
@@ -59,27 +71,27 @@ class HomeViewModel(
                     failedSources = emptyList()
                 )
             }
-            val result = repository.getHomeFeed(page = 1, filter = _uiState.value.filter)
-            _uiState.update {
+            val result = repository.getHomeFeed(page = 1, filter = _rawUiState.value.filter)
+            _rawUiState.update {
                 it.copy(
                     videos = result.videos,
                     isLoading = false,
                     failedSources = result.failedSources,
-                    errorMessage = if (result.videos.isEmpty()) "No videos returned. Check your preferences or site connections." else null
+                    errorMessage = if (result.videos.isEmpty()) "No unviewed videos returned. Check your preferences or clear viewed history." else null
                 )
             }
         }
     }
 
     fun loadNextPage() {
-        val state = _uiState.value
+        val state = _rawUiState.value
         if (state.isLoading || state.isLoadingMore) return
 
         val nextPage = state.currentPage + 1
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true) }
+            _rawUiState.update { it.copy(isLoadingMore = true) }
             val result = repository.getHomeFeed(page = nextPage, filter = state.filter)
-            _uiState.update { current ->
+            _rawUiState.update { current ->
                 val combined = (current.videos + result.videos).distinctBy { it.id }
                 current.copy(
                     videos = combined,
@@ -92,7 +104,7 @@ class HomeViewModel(
     }
 
     fun updateFilter(newFilter: SearchFilter) {
-        _uiState.update { it.copy(filter = newFilter) }
+        _rawUiState.update { it.copy(filter = newFilter) }
         refresh()
     }
 
@@ -102,11 +114,17 @@ class HomeViewModel(
         }
     }
 
+    fun markAsViewed(video: VideoItem) {
+        viewModelScope.launch {
+            repository.markAsViewed(video.id)
+        }
+    }
+
     fun rateVideo(video: VideoItem, reaction: Int) {
         viewModelScope.launch {
             repository.rateVideo(video, reaction)
             if (reaction < 0) {
-                _uiState.update { current ->
+                _rawUiState.update { current ->
                     current.copy(videos = current.videos.filterNot { it.id == video.id })
                 }
             }

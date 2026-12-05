@@ -40,6 +40,9 @@ class PlayerViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     init {
+        viewModelScope.launch {
+            repository.markAsViewed(video.id)
+        }
         resolve()
     }
 
@@ -68,10 +71,6 @@ class PlayerViewModel(
         )
     }
 
-    /**
-     * Blacklists the currently playing stream (e.g. a pre-roll ad clip) and drops back
-     * into WebView sniffing so the next stream URL (the real episode) gets captured.
-     */
     fun rejectCurrentStreamAndSniffNext() {
         val current = (_uiState.value as? PlayerUiState.Ready)?.source
         if (current is StreamSource.DirectStream) {

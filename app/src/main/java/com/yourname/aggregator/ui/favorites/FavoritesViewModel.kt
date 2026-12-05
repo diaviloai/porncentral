@@ -21,6 +21,9 @@ class FavoritesViewModel(
     private val _filterQuery = MutableStateFlow("")
     val filterQuery: StateFlow<String> = _filterQuery.asStateFlow()
 
+    val viewedIds: StateFlow<Set<String>> = repository.observeViewedIds()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     val reactions: StateFlow<List<VideoReactionEntity>> = repository.observeReactions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -47,6 +50,12 @@ class FavoritesViewModel(
     fun removeFavorite(video: VideoItem) {
         viewModelScope.launch {
             repository.toggleFavorite(video)
+        }
+    }
+
+    fun toggleViewed(video: VideoItem) {
+        viewModelScope.launch {
+            repository.toggleViewed(video.id)
         }
     }
 

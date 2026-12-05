@@ -10,6 +10,8 @@ import com.yourname.aggregator.data.local.PreferenceDao
 import com.yourname.aggregator.data.local.RecommendationDao
 import com.yourname.aggregator.data.local.TagScoreEntity
 import com.yourname.aggregator.data.local.VideoReactionEntity
+import com.yourname.aggregator.data.local.ViewedDao
+import com.yourname.aggregator.data.local.ViewedVideoEntity
 import com.yourname.aggregator.data.providers.ProviderRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -30,9 +32,14 @@ class VideoRepository(
     private val registry: ProviderRegistry,
     private val favoriteDao: FavoriteDao,
     private val preferenceDao: PreferenceDao,
-    private val recommendationDao: RecommendationDao
+    private val recommendationDao: RecommendationDao,
+    private val viewedDao: ViewedDao
 ) {
 
+    /**
+     * Explicit search keeps previously viewed videos visible so you can still
+     * find or re-watch specific results.
+     */
     suspend fun search(
         query: String,
         page: Int = 1,
@@ -61,10 +68,17 @@ class VideoRepository(
         }
 
         val dislikedIds = getDislikedVideoIds()
-        val merged = mergeAndFilter(perSiteResults, filter, dislikedIds)
+        val merged = mergeAndFilter(
+            buckets = perSiteResults,
+            filter = filter,
+            excludedVideoIds = dislikedIds
+        )
         AggregatedResult(videos = merged, failedSources = failedSources)
     }
 
+    /**
+     * Home feed excludes both disliked and previously viewed/opened videos.
+     */
     suspend fun getHomeFeed(
         page: Int = 1,
         filter: SearchFilter = SearchFilter()
@@ -105,11 +119,18 @@ class VideoRepository(
             }
         }
 
-        val dislikedIds = getDislikedVideoIds()
-        val merged = mergeAndFilter(buckets, filter, dislikedIds)
+        val hiddenIds = getDislikedVideoIds() + getViewedVideoIds()
+        val merged = mergeAndFilter(
+            buckets = buckets,
+            filter = filter,
+            excludedVideoIds = hiddenIds
+        )
         AggregatedResult(videos = merged, failedSources = failedSources)
     }
 
+    /**
+     * Recommended feed excludes both disliked and previously viewed/opened videos.
+     */
     suspend fun getRecommendedFeed(
         page: Int = 1,
         filter: SearchFilter = SearchFilter()
@@ -149,12 +170,16 @@ class VideoRepository(
             }.awaitAll()
         }
 
-        val dislikedIds = getDislikedVideoIds()
+        val hiddenIds = getDislikedVideoIds() + getViewedVideoIds()
         val effectiveFilter = filter.copy(
             excludedTags = filter.excludedTags + dislikedTags
         )
 
-        val baseFiltered = mergeAndFilter(buckets, effectiveFilter, dislikedIds)
+        val baseFiltered = mergeAndFilter(
+            buckets = buckets,
+            filter = effectiveFilter,
+            excludedVideoIds = hiddenIds
+        )
 
         val ranked = if (filter.sortOrder == SortOrder.RELEVANCE) {
             baseFiltered.sortedByDescending { video ->
@@ -178,6 +203,30 @@ class VideoRepository(
             runCatching { provider.resolveStream(video.pageUrl) }.getOrNull()
         } ?: StreamSource.WebFallback(video.pageUrl)
     }
+
+    // --- Viewed History ---
+
+    fun observeViewedIds(): Flow<Set<String>> =
+        viewedDao.observeAllIds().map { it.toSet() }
+
+    suspend fun markAsViewed(videoId: String) = withContext(Dispatchers.IO) {
+        viewedDao.markViewed(ViewedVideoEntity(videoId = videoId))
+    }
+
+    suspend fun toggleViewed(videoId: String) = withContext(Dispatchers.IO) {
+        if (viewedDao.isViewed(videoId)) {
+            viewedDao.unmarkViewed(videoId)
+        } else {
+            viewedDao.markViewed(ViewedVideoEntity(videoId = videoId))
+        }
+    }
+
+    suspend fun clearViewedHistory() = withContext(Dispatchers.IO) {
+        viewedDao.clearAll()
+    }
+
+    private suspend fun getViewedVideoIds(): Set<String> =
+        viewedDao.getAllIds().toSet()
 
     // --- Favorites ---
 
@@ -270,7 +319,7 @@ class VideoRepository(
     private fun mergeAndFilter(
         buckets: List<List<VideoItem>>,
         filter: SearchFilter,
-        dislikedIds: Set<String>
+        excludedVideoIds: Set<String>
     ): List<VideoItem> {
         val normalizedExclusions = filter.excludedTags.map { it.lowercase().trim() }.toSet()
         val interleaved = roundRobinInterleave(buckets)
@@ -278,7 +327,7 @@ class VideoRepository(
         val filtered = interleaved
             .distinctBy { it.id }
             .filter { video ->
-                if (video.id in dislikedIds) return@filter false
+                if (video.id in excludedVideoIds) return@filter false
 
                 val matchesMinDuration = video.durationSeconds == 0 ||
                     video.durationSeconds >= filter.minDurationSeconds

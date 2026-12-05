@@ -41,7 +41,8 @@ class AppContainer(context: Context) {
             registry = providerRegistry,
             favoriteDao = database.favoriteDao(),
             preferenceDao = database.preferenceDao(),
-            recommendationDao = database.recommendationDao()
+            recommendationDao = database.recommendationDao(),
+            viewedDao = database.viewedDao()
         )
     }
 }

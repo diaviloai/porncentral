@@ -37,6 +37,9 @@ class SearchViewModel(
     val favoriteIds: StateFlow<Set<String>> = repository.observeFavoriteIds()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    val viewedIds: StateFlow<Set<String>> = repository.observeViewedIds()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     val reactions: StateFlow<List<VideoReactionEntity>> = repository.observeReactions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -108,6 +111,12 @@ class SearchViewModel(
     fun toggleFavorite(video: VideoItem) {
         viewModelScope.launch {
             repository.toggleFavorite(video)
+        }
+    }
+
+    fun toggleViewed(video: VideoItem) {
+        viewModelScope.launch {
+            repository.toggleViewed(video.id)
         }
     }
 

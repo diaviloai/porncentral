@@ -135,7 +135,7 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = uiState.errorMessage ?: "No videos found.",
+                                text = uiState.errorMessage ?: "No unviewed videos found.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -160,10 +160,12 @@ fun HomeScreen(
                                 video = video,
                                 isFavorite = video.id in favoriteIds,
                                 reaction = reactions.reactionFor(video.id),
+                                isViewed = false,
                                 onVideoClick = onVideoClick,
                                 onFavoriteClick = { viewModel.toggleFavorite(it) },
                                 onThumbsUpClick = { viewModel.rateVideo(it, 1) },
-                                onThumbsDownClick = { viewModel.rateVideo(it, -1) }
+                                onThumbsDownClick = { viewModel.rateVideo(it, -1) },
+                                onToggleViewedClick = { viewModel.markAsViewed(it) }
                             )
                         }
 

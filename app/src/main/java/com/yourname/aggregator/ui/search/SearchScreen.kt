@@ -57,6 +57,7 @@ fun SearchScreen(
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+    val viewedIds by viewModel.viewedIds.collectAsStateWithLifecycle()
     val reactions by viewModel.reactions.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
 
@@ -158,10 +159,12 @@ fun SearchScreen(
                                 video = video,
                                 isFavorite = video.id in favoriteIds,
                                 reaction = reactions.reactionFor(video.id),
+                                isViewed = video.id in viewedIds,
                                 onVideoClick = onVideoClick,
                                 onFavoriteClick = { viewModel.toggleFavorite(it) },
                                 onThumbsUpClick = { viewModel.rateVideo(it, 1) },
-                                onThumbsDownClick = { viewModel.rateVideo(it, -1) }
+                                onThumbsDownClick = { viewModel.rateVideo(it, -1) },
+                                onToggleViewedClick = { viewModel.toggleViewed(it) }
                             )
                         }
 

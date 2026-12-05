@@ -154,7 +154,7 @@ fun RecommendedScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "No matching recommendations right now.",
+                                text = "No unviewed recommendations right now.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -179,10 +179,12 @@ fun RecommendedScreen(
                                 video = video,
                                 isFavorite = video.id in favoriteIds,
                                 reaction = reactions.reactionFor(video.id),
+                                isViewed = false,
                                 onVideoClick = onVideoClick,
                                 onFavoriteClick = { viewModel.toggleFavorite(it) },
                                 onThumbsUpClick = { viewModel.rateVideo(it, 1) },
-                                onThumbsDownClick = { viewModel.rateVideo(it, -1) }
+                                onThumbsDownClick = { viewModel.rateVideo(it, -1) },
+                                onToggleViewedClick = { viewModel.markAsViewed(it) }
                             )
                         }
 

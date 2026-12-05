@@ -45,6 +45,7 @@ fun FavoritesScreen(
     )
 
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val viewedIds by viewModel.viewedIds.collectAsStateWithLifecycle()
     val reactions by viewModel.reactions.collectAsStateWithLifecycle()
     val filterQuery by viewModel.filterQuery.collectAsStateWithLifecycle()
 
@@ -106,10 +107,12 @@ fun FavoritesScreen(
                             video = video,
                             isFavorite = true,
                             reaction = reactions.reactionFor(video.id),
+                            isViewed = video.id in viewedIds,
                             onVideoClick = onVideoClick,
                             onFavoriteClick = { viewModel.removeFavorite(it) },
                             onThumbsUpClick = { viewModel.rateVideo(it, 1) },
-                            onThumbsDownClick = { viewModel.rateVideo(it, -1) }
+                            onThumbsDownClick = { viewModel.rateVideo(it, -1) },
+                            onToggleViewedClick = { viewModel.toggleViewed(it) }
                         )
                     }
                 }
