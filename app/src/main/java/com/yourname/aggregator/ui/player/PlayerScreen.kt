@@ -100,7 +100,9 @@ private val BLOCKED_AD_HOSTS = listOf(
 
 private val AD_STREAM_KEYWORDS = listOf(
     "preview", "thumb", "sprite", "banner", "preroll", "pre-roll",
-    "vast", "promo", "commercial", "outstream", "adserver", "intro_ad"
+    "vast", "promo", "commercial", "outstream", "adserver", "intro_ad",
+    "loop", "widget", "teaser", "spot", "b-roll", "broll",
+    "exoclick", "magsrv", "realsrv", "tsyndicate", "juicyads", "trafficjunky"
 )
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -279,9 +281,9 @@ private fun DirectExoPlayerBox(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
                     val durationMs = exoPlayer.duration
-                    // If a clip under 30 seconds just ended, it was almost certainly a pre-roll ad
+                    // Clips under 30 seconds are almost always pre-roll or looping ad videos
                     if (durationMs != C.TIME_UNSET && durationMs in 1L..29_999L) {
                         onShortAdFinished()
                     }

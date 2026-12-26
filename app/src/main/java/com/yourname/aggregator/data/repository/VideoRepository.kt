@@ -316,6 +316,22 @@ class VideoRepository(
 
     // --- Internal Merging, Filtering & Sorting ---
 
+    private fun isValidListing(video: VideoItem): Boolean {
+        val thumb = video.thumbnailUrl.trim().lowercase()
+        val page = video.pageUrl.trim().lowercase()
+
+        if (!page.startsWith("http")) return false
+        if (!thumb.startsWith("http")) return false
+
+        val badThumbTokens = listOf("placeholder", "spacer", "blank.", "noimage", "no-image", "loading.gif", "default.jpg")
+        if (badThumbTokens.any { thumb.contains(it) }) return false
+
+        val badPageTokens = listOf("/track/", "/click/", "out.php", "redirect", "popads", "exoclick", "tsyndicate")
+        if (badPageTokens.any { page.contains(it) }) return false
+
+        return true
+    }
+
     private fun mergeAndFilter(
         buckets: List<List<VideoItem>>,
         filter: SearchFilter,
@@ -327,6 +343,7 @@ class VideoRepository(
         val filtered = interleaved
             .distinctBy { it.id }
             .filter { video ->
+                if (!isValidListing(video)) return@filter false
                 if (video.id in excludedVideoIds) return@filter false
 
                 val matchesMinDuration = video.durationSeconds == 0 ||
