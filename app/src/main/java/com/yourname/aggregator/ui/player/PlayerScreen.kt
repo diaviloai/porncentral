@@ -498,5 +498,78 @@ private fun AdBlockingWebView(
                     ): Boolean {
                         val targetHost = request?.url?.host?.lowercase().orEmpty()
                         if (targetHost.isEmpty()) return false
+                        val isSameSite = allowedRootDomain.isNotEmpty() &&
+                            (targetHost == allowedRootDomain || targetHost.endsWith(".$allowedRootDomain"))
+                        return !isSameSite
+                    }
 
-                        val i
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): WebResourceResponse? {
+                        val rawUrl = request?.url?.toString().orEmpty()
+                        val host = request?.url?.host?.lowercase().orEmpty()
+
+                        val isBlockedAd = BLOCKED_AD_HOSTS.any { blocked ->
+                            host == blocked || host.endsWith(".$blocked")
+                        }
+
+                        if (isBlockedAd) {
+                            return WebResourceResponse(
+                                "text/plain",
+                                "utf-8",
+                                204,
+                                "No Content",
+                                emptyMap(),
+                                ByteArrayInputStream(ByteArray(0))
+                            )
+                        }
+
+                        if (enableStreamSniffing && !handedOff && rawUrl !in ignoredUrls && isPlayableStreamUrl(rawUrl)) {
+                            handedOff = true
+                            val cookies = runCatching {
+                                CookieManager.getInstance().getCookie(pageUrl)
+                            }.getOrNull().orEmpty()
+
+                            val headers = buildMap {
+                                put("Referer", pageUrl)
+                                put("User-Agent", NetworkClient.DEFAULT_USER_AGENT)
+                                if (cookies.isNotBlank()) {
+                                    put("Cookie", cookies)
+                                }
+                            }
+
+                            view?.post {
+                                onStreamSniffed(rawUrl, headers)
+                            }
+                        }
+
+                        return super.shouldInterceptRequest(view, request)
+                    }
+                }
+
+                loadUrl(pageUrl)
+            }
+        },
+        modifier = modifier
+    )
+}
+
+private fun isPlayableStreamUrl(url: String): Boolean {
+    val lower = url.lowercase()
+    if (!lower.startsWith("http")) return false
+    if (AD_STREAM_KEYWORDS.any { keyword -> lower.contains(keyword) }) {
+        return false
+    }
+    val path = lower.substringBefore("?")
+    return path.endsWith(".m3u8") || path.endsWith(".mp4")
+}
+
+private fun extractRootDomain(host: String): String {
+    val parts = host.lowercase().split(".").filter { it.isNotBlank() }
+    return if (parts.size >= 2) {
+        "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
+    } else {
+        host.lowercase()
+    }
+}
