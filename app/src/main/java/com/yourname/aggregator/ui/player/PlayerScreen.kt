@@ -282,7 +282,6 @@ private fun DirectExoPlayerBox(
             }
     }
 
-    // Horizontal swipe-to-seek state
     var playerWidthPx by remember { mutableFloatStateOf(1f) }
     var isDraggingSeek by remember { mutableStateOf(false) }
     var dragStartPositionMs by remember { mutableLongStateOf(0L) }
@@ -349,7 +348,6 @@ private fun DirectExoPlayerBox(
                         if (!isDraggingSeek) return@detectHorizontalDragGestures
                         change.consume()
                         accumulatedDragPx += dragAmount
-                        // Full player width drag = 90 seconds scrub
                         val rawDeltaMs = ((accumulatedDragPx / playerWidthPx) * 90_000f).toLong()
                         val target = (dragStartPositionMs + rawDeltaMs).coerceIn(0L, dragDurationMs)
                         dragTargetPositionMs = target
@@ -498,4 +496,7 @@ private fun AdBlockingWebView(
                         view: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
-                        val targetHost = request?.url?.host?.lowercas
+                        val targetHost = request?.url?.host?.lowercase().orEmpty()
+                        if (targetHost.isEmpty()) return false
+
+                        val i
