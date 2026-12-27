@@ -12,6 +12,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -40,17 +42,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +82,7 @@ import com.yourname.aggregator.core.model.StreamSource
 import com.yourname.aggregator.core.model.VideoItem
 import com.yourname.aggregator.core.network.NetworkClient
 import java.io.ByteArrayInputStream
+import kotlin.math.abs
 
 private val BLOCKED_AD_HOSTS = listOf(
     "doubleclick.net",
@@ -234,7 +242,7 @@ fun PlayerScreen(
                     is StreamSource.WebFallback -> {
                         AdBlockingWebView(
                             pageUrl = source.pageUrl,
-                            enableStreamSniffing = !manualWebViewLock && ignoredStreamUrls.size < 3,
+                            enableStreamSniffing = !manualWebViewLock && ignoredStreamUrls.size < 2,
                             ignoredUrls = ignoredStreamUrls,
                             onStreamSniffed = { streamUrl, headers ->
                                 viewModel.promoteToDirectStream(streamUrl, headers)
@@ -274,6 +282,14 @@ private fun DirectExoPlayerBox(
             }
     }
 
+    // Horizontal swipe-to-seek state
+    var playerWidthPx by remember { mutableFloatStateOf(1f) }
+    var isDraggingSeek by remember { mutableStateOf(false) }
+    var dragStartPositionMs by remember { mutableLongStateOf(0L) }
+    var dragDeltaMs by remember { mutableLongStateOf(0L) }
+    var dragTargetPositionMs by remember { mutableLongStateOf(0L) }
+    var dragDurationMs by remember { mutableLongStateOf(0L) }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -283,7 +299,6 @@ private fun DirectExoPlayerBox(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
                     val durationMs = exoPlayer.duration
-                    // Clips under 30 seconds are almost always pre-roll or looping ad videos
                     if (durationMs != C.TIME_UNSET && durationMs in 1L..29_999L) {
                         onShortAdFinished()
                     }
@@ -313,6 +328,44 @@ private fun DirectExoPlayerBox(
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
             .background(Color.Black)
+            .onSizeChanged { size ->
+                if (size.width > 0) playerWidthPx = size.width.toFloat()
+            }
+            .pointerInput(exoPlayer) {
+                var accumulatedDragPx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        val duration = exoPlayer.duration
+                        if (duration != C.TIME_UNSET && duration > 0L) {
+                            accumulatedDragPx = 0f
+                            dragStartPositionMs = exoPlayer.currentPosition
+                            dragTargetPositionMs = dragStartPositionMs
+                            dragDeltaMs = 0L
+                            dragDurationMs = duration
+                            isDraggingSeek = true
+                        }
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        if (!isDraggingSeek) return@detectHorizontalDragGestures
+                        change.consume()
+                        accumulatedDragPx += dragAmount
+                        // Full player width drag = 90 seconds scrub
+                        val rawDeltaMs = ((accumulatedDragPx / playerWidthPx) * 90_000f).toLong()
+                        val target = (dragStartPositionMs + rawDeltaMs).coerceIn(0L, dragDurationMs)
+                        dragTargetPositionMs = target
+                        dragDeltaMs = target - dragStartPositionMs
+                    },
+                    onDragEnd = {
+                        if (isDraggingSeek) {
+                            exoPlayer.seekTo(dragTargetPositionMs)
+                            isDraggingSeek = false
+                        }
+                    },
+                    onDragCancel = {
+                        isDraggingSeek = false
+                    }
+                )
+            }
     ) {
         AndroidView(
             factory = { ctx ->
@@ -330,6 +383,36 @@ private fun DirectExoPlayerBox(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        if (isDraggingSeek) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Black.copy(alpha = 0.78f),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                val sign = if (dragDeltaMs >= 0L) "+" else "-"
+                val deltaText = "$sign${formatPlaybackTime(abs(dragDeltaMs))}"
+                Text(
+                    text = "${formatPlaybackTime(dragTargetPositionMs)} / ${formatPlaybackTime(dragDurationMs)}  ($deltaText)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun formatPlaybackTime(ms: Long): String {
+    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format("%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format("%02d:%02d", minutes, seconds)
     }
 }
 
@@ -415,81 +498,4 @@ private fun AdBlockingWebView(
                         view: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
-                        val targetHost = request?.url?.host?.lowercase().orEmpty()
-                        if (targetHost.isEmpty()) return false
-
-                        val isSameSite = allowedRootDomain.isNotEmpty() &&
-                            (targetHost == allowedRootDomain || targetHost.endsWith(".$allowedRootDomain"))
-                        return !isSameSite
-                    }
-
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): WebResourceResponse? {
-                        val rawUrl = request?.url?.toString().orEmpty()
-                        val host = request?.url?.host?.lowercase().orEmpty()
-
-                        val isBlockedAd = BLOCKED_AD_HOSTS.any { blocked ->
-                            host == blocked || host.endsWith(".$blocked")
-                        }
-
-                        if (isBlockedAd) {
-                            return WebResourceResponse(
-                                "text/plain",
-                                "utf-8",
-                                204,
-                                "No Content",
-                                emptyMap(),
-                                ByteArrayInputStream(ByteArray(0))
-                            )
-                        }
-
-                        if (enableStreamSniffing && !handedOff && rawUrl !in ignoredUrls && isPlayableStreamUrl(rawUrl)) {
-                            handedOff = true
-                            val cookies = runCatching {
-                                CookieManager.getInstance().getCookie(pageUrl)
-                            }.getOrNull().orEmpty()
-
-                            val headers = buildMap {
-                                put("Referer", pageUrl)
-                                put("User-Agent", NetworkClient.DEFAULT_USER_AGENT)
-                                if (cookies.isNotBlank()) {
-                                    put("Cookie", cookies)
-                                }
-                            }
-
-                            view?.post {
-                                onStreamSniffed(rawUrl, headers)
-                            }
-                        }
-
-                        return super.shouldInterceptRequest(view, request)
-                    }
-                }
-
-                loadUrl(pageUrl)
-            }
-        },
-        modifier = modifier
-    )
-}
-
-private fun isPlayableStreamUrl(url: String): Boolean {
-    val lower = url.lowercase()
-    if (!lower.startsWith("http")) return false
-    if (AD_STREAM_KEYWORDS.any { keyword -> lower.contains(keyword) }) {
-        return false
-    }
-    val path = lower.substringBefore("?")
-    return path.endsWith(".m3u8") || path.endsWith(".mp4")
-}
-
-private fun extractRootDomain(host: String): String {
-    val parts = host.lowercase().split(".").filter { it.isNotBlank() }
-    return if (parts.size >= 2) {
-        "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
-    } else {
-        host.lowercase()
-    }
-}
+                        val targetHost = request?.url?.host?.lowercas

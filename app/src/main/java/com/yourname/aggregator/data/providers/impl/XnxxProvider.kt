@@ -50,28 +50,53 @@ class XnxxProvider : SiteProvider {
 
     override suspend fun resolveStream(videoPageUrl: String): StreamSource {
         val normalizedPageUrl = normalizeXnxxVideoUrl(videoPageUrl)
-        val html = SafeFetch.fetchText(
+        val rawHtml = SafeFetch.fetchText(
             url = normalizedPageUrl,
             referer = "$baseUrl/",
             extraHeaders = desktopHeaders
         )
+        val html = rawHtml.replace("\\/", "/")
 
-        val hlsUrl = Regex("""html5player\.setVideoHLS\(\s*['"](https?://[^'"]+)['"]\s*\)""")
-            .find(html)?.groupValues?.get(1)
+        val hlsUrl = Regex(
+            """setVideoHLS\(\s*['"](https?://[^'"]+)['"]\s*\)""",
+            RegexOption.IGNORE_CASE
+        ).find(html)?.groupValues?.get(1)
 
-        val highMp4Url = Regex("""html5player\.setVideoUrlHigh\(\s*['"](https?://[^'"]+)['"]\s*\)""")
-            .find(html)?.groupValues?.get(1)
+        val highMp4Url = Regex(
+            """setVideoUrlHigh\(\s*['"](https?://[^'"]+)['"]\s*\)""",
+            RegexOption.IGNORE_CASE
+        ).find(html)?.groupValues?.get(1)
 
-        val lowMp4Url = Regex("""html5player\.setVideoUrlLow\(\s*['"](https?://[^'"]+)['"]\s*\)""")
-            .find(html)?.groupValues?.get(1)
+        val lowMp4Url = Regex(
+            """setVideoUrlLow\(\s*['"](https?://[^'"]+)['"]\s*\)""",
+            RegexOption.IGNORE_CASE
+        ).find(html)?.groupValues?.get(1)
 
-        val bestStream = hlsUrl ?: highMp4Url ?: lowMp4Url
+        val genericM3u8 = Regex(
+            """(https?://[^"'\s<>]+\.m3u8(?:\?[^"'\s<>]*)?)""",
+            RegexOption.IGNORE_CASE
+        ).findAll(html)
+            .map { it.groupValues[1] }
+            .firstOrNull { !it.contains("preview", ignoreCase = true) }
+
+        val genericMp4 = Regex(
+            """(https?://[^"'\s<>]+\.mp4(?:\?[^"'\s<>]*)?)""",
+            RegexOption.IGNORE_CASE
+        ).findAll(html)
+            .map { it.groupValues[1] }
+            .firstOrNull {
+                !it.contains("preview", ignoreCase = true) &&
+                    !it.contains("thumb", ignoreCase = true)
+            }
+
+        val bestStream = hlsUrl ?: highMp4Url ?: genericM3u8 ?: lowMp4Url ?: genericMp4
 
         return if (!bestStream.isNullOrBlank()) {
             StreamSource.DirectStream(
                 url = bestStream,
                 headers = mapOf(
                     "Referer" to normalizedPageUrl,
+                    "Origin" to baseUrl,
                     "User-Agent" to NetworkClient.DESKTOP_USER_AGENT
                 )
             )
@@ -85,7 +110,6 @@ class XnxxProvider : SiteProvider {
         val results = mutableListOf<VideoItem>()
 
         for (card in cards) {
-            // Target only actual /video-... links (avoids uploader/channel links in thumb-under)
             val linkEl = card.selectFirst("div.thumb-under p.title a[href*=/video-]")
                 ?: card.selectFirst("div.thumb a[href*=/video-]")
                 ?: card.selectFirst("a[href*=/video-]")
@@ -138,10 +162,6 @@ class XnxxProvider : SiteProvider {
         return results.distinctBy { it.id }
     }
 
-    /**
-     * Preserves exact case on the video ID token and ensures a trailing slug exists
-     * (XNXX returns 404 if /video-<id> has no trailing /<slug>).
-     */
     private fun normalizeXnxxVideoUrl(rawUrl: String): String {
         val cleaned = rawUrl.trim()
             .replace("http://", "https://")
