@@ -24,23 +24,19 @@ class HentaiCityProvider : SiteProvider {
 
     override suspend fun search(query: String, page: Int): List<VideoItem> {
         val cleanQuery = query.trim()
-        val encodedQuery = URLEncoder.encode(cleanQuery, StandardCharsets.UTF_8.toString())
         val slug = cleanQuery.replace(Regex("""\s+"""), "-").lowercase()
         val encodedSlug = URLEncoder.encode(slug, StandardCharsets.UTF_8.toString())
 
         val candidates = if (page <= 1) {
             listOf(
                 "$baseUrl/search/video/$encodedSlug",
-                "$baseUrl/search/video/$encodedQuery",
-                "$baseUrl/search/video/$encodedSlug/",
-                "$baseUrl/search/?q=$encodedQuery"
+                "$baseUrl/search/video/${encodedSlug.replace("-", "+")}"
             )
         } else {
             listOf(
                 "$baseUrl/search/video/$encodedSlug/$page",
                 "$baseUrl/search/video/$encodedSlug?page=$page",
-                "$baseUrl/search/video/$encodedSlug-$page.html",
-                "$baseUrl/search/video/$encodedSlug/$page/"
+                "$baseUrl/search/video/$encodedSlug-$page.html"
             )
         }
 
@@ -51,7 +47,6 @@ class HentaiCityProvider : SiteProvider {
         val candidates = if (page <= 1) {
             listOf(
                 "$baseUrl/",
-                "$baseUrl/videos/straight/all-popular.html",
                 "$baseUrl/videos/"
             )
         } else {
@@ -185,7 +180,7 @@ class HentaiCityProvider : SiteProvider {
         )
         if (rejectedSegments.any { path.contains(it) }) return false
 
-        return path.startsWith("/video/") && path.endsWith(".html")
+        return path.startsWith("/video/") || path.endsWith(".html")
     }
 
     private fun isCleanVideoUrl(url: String): Boolean {
@@ -199,31 +194,36 @@ class HentaiCityProvider : SiteProvider {
         val results = mutableListOf<VideoItem>()
         val seen = HashSet<String>()
 
-        for (linkEl in doc.select("a[href*=/video/]:has(img)")) {
+        // Pass 1: card containers
+        val cards = doc.select("div.video-item, div.thumb-block, div.item, div.outer-item, article")
+        for (card in cards) {
+            val linkEl = card.select("a[href]")
+                .firstOrNull { a ->
+                    val url = normalizeUrl(a.absUrl("href").ifBlank { a.attr("href") })
+                        .substringBefore("#")
+                    isActualVideoPageUrl(url)
+                } ?: continue
+
             val pageUrl = normalizeUrl(linkEl.absUrl("href").ifBlank { linkEl.attr("href") })
                 .substringBefore("#")
                 .substringBefore("?")
-            if (!isActualVideoPageUrl(pageUrl)) continue
             if (!seen.add(pageUrl)) continue
 
-            val card = linkEl.parent()
-            val imgEl = linkEl.selectFirst("img")
+            val imgEl = card.selectFirst("img")
             val thumb = extractThumbUrl(imgEl)
             if (thumb.isBlank()) continue
 
             val title = linkEl.attr("title")
+                .ifBlank { card.selectFirst(".title, .video-title, h2, h3")?.text().orEmpty() }
                 .ifBlank { imgEl?.attr("alt").orEmpty() }
-                .ifBlank { card?.selectFirst(".title, .video-title, h2, h3")?.text().orEmpty() }
                 .ifBlank { linkEl.text() }
                 .ifBlank {
-                    pageUrl.substringAfterLast("/")
-                        .substringBefore(".html")
-                        .replace("-", " ")
+                    pageUrl.substringAfterLast("/").substringBefore(".html").replace("-", " ")
                 }
                 .trim()
             if (title.isBlank()) continue
 
-            val durationText = card?.selectFirst(".time, .duration, span.length, .video-duration, .thumb-time")
+            val durationText = card.selectFirst(".time, .duration, span.length, .video-duration, .thumb-time")
                 ?.text()?.trim().orEmpty()
 
             val rawId = pageUrl.substringAfterLast("/")
@@ -243,6 +243,46 @@ class HentaiCityProvider : SiteProvider {
                     durationFormatted = durationText
                 )
             )
+        }
+
+        // Pass 2: broad fallback
+        if (results.isEmpty()) {
+            for (linkEl in doc.select("a[href]:has(img)")) {
+                val pageUrl = normalizeUrl(linkEl.absUrl("href").ifBlank { linkEl.attr("href") })
+                    .substringBefore("#")
+                    .substringBefore("?")
+                if (!isActualVideoPageUrl(pageUrl)) continue
+                if (!seen.add(pageUrl)) continue
+
+                val imgEl = linkEl.selectFirst("img")
+                val thumb = extractThumbUrl(imgEl)
+                if (thumb.isBlank()) continue
+
+                val title = linkEl.attr("title")
+                    .ifBlank { imgEl?.attr("alt").orEmpty() }
+                    .ifBlank { linkEl.text() }
+                    .ifBlank {
+                        pageUrl.substringAfterLast("/").substringBefore(".html").replace("-", " ")
+                    }
+                    .trim()
+                if (title.isBlank()) continue
+
+                val rawId = pageUrl.substringAfterLast("/")
+                    .substringBefore(".html")
+                    .substringAfterLast("-")
+                    .ifBlank { pageUrl.hashCode().toUInt().toString(16) }
+
+                results.add(
+                    VideoItem(
+                        id = "${id}_$rawId",
+                        sourceId = id,
+                        sourceName = displayName,
+                        title = title,
+                        pageUrl = pageUrl,
+                        thumbnailUrl = thumb
+                    )
+                )
+            }
         }
 
         return results.distinctBy { it.id }
