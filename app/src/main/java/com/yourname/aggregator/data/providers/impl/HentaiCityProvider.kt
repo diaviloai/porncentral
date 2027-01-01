@@ -29,20 +29,17 @@ class HentaiCityProvider : SiteProvider {
 
         val candidates = if (page <= 1) {
             listOf(
+                "$baseUrl/search/video/$encodedSlug",
+                "$baseUrl/search/video/$encodedQuery",
                 "$baseUrl/search/video/$encodedSlug/",
-                "$baseUrl/search/video/$encodedSlug.html",
-                "$baseUrl/search/video/$encodedQuery/",
-                "$baseUrl/search/?q=$encodedQuery",
-                "$baseUrl/search/$encodedSlug/",
-                "$baseUrl/?s=$encodedQuery"
+                "$baseUrl/search/?q=$encodedQuery"
             )
         } else {
             listOf(
-                "$baseUrl/search/video/$encodedSlug/$page/",
+                "$baseUrl/search/video/$encodedSlug/$page",
+                "$baseUrl/search/video/$encodedSlug?page=$page",
                 "$baseUrl/search/video/$encodedSlug-$page.html",
-                "$baseUrl/search/?q=$encodedQuery&page=$page",
-                "$baseUrl/search/$encodedSlug/$page/",
-                "$baseUrl/page/$page/?s=$encodedQuery"
+                "$baseUrl/search/video/$encodedSlug/$page/"
             )
         }
 
