@@ -145,25 +145,31 @@ class HentaiCityProvider : SiteProvider {
     }
 
     private fun isActualVideoPageUrl(url: String): Boolean {
-        if (!url.startsWith(baseUrl)) return false
-        val path = runCatching { URI(url).path?.lowercase().orEmpty() }.getOrDefault("")
-        if (path.length < 6) return false
+        if (!url.startsWith("http")) return false
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase().orEmpty()
+        if (!host.endsWith("hentaicity.com")) return false
+
+        val path = uri.path?.lowercase().orEmpty()
+        if (path.length < 4 || path == "/") return false
 
         val rejectedSegments = listOf(
-            "/search/", "/tag/", "/tags/", "/category/", "/categories/",
+            "/search", "/tag/", "/tags/", "/category/", "/categories/",
             "/model/", "/models/", "/pornstar/", "/channel/", "/channels/",
             "/studio/", "/page/", "/profile/", "/login", "/signup",
-            "/straight/", "/gay/", "/shemale/", "/all-popular", "/most-popular"
+            "/register", "/contact", "/terms", "/privacy", "/dmca",
+            "/straight/", "/gay/", "/shemale/", "/all-popular", "/most-popular",
+            "/upload", "/community", "/forum", "/blog", "/news", "/pics", "/photos", "/albums"
         )
         if (rejectedSegments.any { path.contains(it) }) return false
 
         val trimmed = path.trim('/')
-        if (trimmed == "videos" || trimmed == "video") return false
+        if (trimmed in setOf("videos", "video", "home", "index.html", "index.php")) return false
 
-        return path.startsWith("/video/") ||
-            path.startsWith("/videos/") ||
-            path.startsWith("/watch/") ||
-            path.endsWith(".html")
+        return path.contains("/video") ||
+            path.contains("/watch") ||
+            path.endsWith(".html") ||
+            Regex("""/\d+""").containsMatchIn(path)
     }
 
     private fun isCleanVideoUrl(url: String): Boolean {
@@ -192,6 +198,7 @@ class HentaiCityProvider : SiteProvider {
             val title = linkEl.attr("title")
                 .ifBlank { card.selectFirst(".title, .video-title, h2, h3")?.text().orEmpty() }
                 .ifBlank { imgEl?.attr("alt").orEmpty() }
+                .ifBlank { linkEl.text() }
                 .trim()
             if (title.isBlank()) continue
 
@@ -249,6 +256,13 @@ class HentaiCityProvider : SiteProvider {
 
                 val title = link.attr("title")
                     .ifBlank { imgEl?.attr("alt").orEmpty() }
+                    .ifBlank { link.text() }
+                    .ifBlank {
+                        pageUrl.substringAfterLast("/")
+                            .substringBefore(".html")
+                            .replace("-", " ")
+                            .trim()
+                    }
                     .trim()
                 if (title.isBlank()) continue
 
