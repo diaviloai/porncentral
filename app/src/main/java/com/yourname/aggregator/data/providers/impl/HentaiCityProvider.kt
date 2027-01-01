@@ -23,44 +23,53 @@ class HentaiCityProvider : SiteProvider {
     override suspend fun search(query: String, page: Int): List<VideoItem> {
         val slug = query.trim().replace(Regex("""\s+"""), "-")
         val encoded = URLEncoder.encode(slug, StandardCharsets.UTF_8.toString())
-        val url = if (page <= 1) {
-            "$baseUrl/search/video/$encoded/"
+        val candidates = if (page <= 1) {
+            listOf(
+                "$baseUrl/search/video/$encoded/",
+                "$baseUrl/search/$encoded/"
+            )
         } else {
-            "$baseUrl/search/video/$encoded/$page/"
+            listOf(
+                "$baseUrl/search/video/$encoded/$page/",
+                "$baseUrl/search/$encoded/$page/"
+            )
         }
-        val doc = SafeFetch.fetchDocument(
-            url = url,
-            referer = "$baseUrl/",
-            extraHeaders = desktopHeaders
-        )
-        return parseCards(doc)
+        return fetchFirstNonEmpty(candidates)
     }
 
     override suspend fun getTrending(page: Int): List<VideoItem> {
-        val url = if (page <= 1) {
-            "$baseUrl/videos/straight/most-popular.html"
+        val candidates = if (page <= 1) {
+            listOf(
+                "$baseUrl/",
+                "$baseUrl/videos/straight/all-popular.html",
+                "$baseUrl/videos/"
+            )
         } else {
-            "$baseUrl/videos/straight/most-popular$page.html"
+            listOf(
+                "$baseUrl/videos/page/$page/",
+                "$baseUrl/page/$page/"
+            )
         }
-        val doc = SafeFetch.fetchDocument(
-            url = url,
-            referer = "$baseUrl/",
-            extraHeaders = desktopHeaders
-        )
-        val primary = parseCards(doc)
-        if (primary.isNotEmpty()) return primary
+        return fetchFirstNonEmpty(candidates)
+    }
 
-        val fallbackUrl = if (page <= 1) {
-            "$baseUrl/videos/"
-        } else {
-            "$baseUrl/videos/page/$page/"
+    private suspend fun fetchFirstNonEmpty(urls: List<String>): List<VideoItem> {
+        var lastError: Throwable? = null
+        for (url in urls) {
+            val result = runCatching {
+                val doc = SafeFetch.fetchDocument(
+                    url = url,
+                    referer = "$baseUrl/",
+                    extraHeaders = desktopHeaders
+                )
+                parseCards(doc)
+            }
+            val items = result.getOrNull()
+            if (!items.isNullOrEmpty()) return items
+            if (result.isFailure) lastError = result.exceptionOrNull()
         }
-        val fallbackDoc = SafeFetch.fetchDocument(
-            url = fallbackUrl,
-            referer = "$baseUrl/",
-            extraHeaders = desktopHeaders
-        )
-        return parseCards(fallbackDoc)
+        if (lastError != null) throw lastError
+        return emptyList()
     }
 
     override suspend fun resolveStream(videoPageUrl: String): StreamSource {
@@ -180,7 +189,6 @@ class HentaiCityProvider : SiteProvider {
             )
         }
 
-        // Broad fallback if wrapper class names differ
         if (results.isEmpty()) {
             val seen = HashSet<String>()
             for (link in doc.select("a[href*=/video/]:has(img)")) {
