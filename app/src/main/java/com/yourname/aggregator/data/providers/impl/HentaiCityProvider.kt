@@ -81,14 +81,12 @@ class HentaiCityProvider : SiteProvider {
         )
         val normalizedHtml = doc.html().replace("\\/", "/")
 
-        // 1. Direct <video><source src="..."> tags
         val sourceTagUrls = doc.select("video source[src], video[src]")
             .mapNotNull { el ->
                 val raw = el.absUrl("src").ifBlank { el.attr("src") }.trim()
                 normalizeUrl(raw).takeIf { isCleanVideoUrl(it) }
             }
 
-        // 2. JSON-LD contentUrl
         val jsonLdUrls = Regex(
             """"contentUrl"\s*:\s*"(https?://[^"]+)"""",
             RegexOption.IGNORE_CASE
@@ -109,7 +107,6 @@ class HentaiCityProvider : SiteProvider {
             )
         }
 
-        // 3. Fallback: embedded player scripts / iframes
         val extracted = IframeStreamExtractor.extractDirectStream(
             pageUrl = videoPageUrl,
             pageHtml = normalizedHtml,
@@ -140,20 +137,25 @@ class HentaiCityProvider : SiteProvider {
     }
 
     private fun isActualVideoPageUrl(url: String): Boolean {
-        if (!url.startsWith("http")) return false
+        if (!url.startsWith(baseUrl)) return false
         val path = runCatching { URI(url).path?.lowercase().orEmpty() }.getOrDefault("")
-        if (path.isBlank()) return false
+        if (path.length < 6) return false
 
         val rejectedSegments = listOf(
             "/search/", "/tag/", "/tags/", "/category/", "/categories/",
             "/model/", "/models/", "/pornstar/", "/channel/", "/channels/",
-            "/studio/", "/page/", "/videos/", "/profile/", "/login", "/signup"
+            "/studio/", "/page/", "/profile/", "/login", "/signup",
+            "/straight/", "/gay/", "/shemale/", "/all-popular", "/most-popular"
         )
         if (rejectedSegments.any { path.contains(it) }) return false
 
-        if (!path.startsWith("/video/")) return false
-        val slug = path.removePrefix("/video/").trim('/')
-        return slug.length >= 4 && !slug.contains("/")
+        val trimmed = path.trim('/')
+        if (trimmed == "videos" || trimmed == "video") return false
+
+        return path.startsWith("/video/") ||
+            path.startsWith("/videos/") ||
+            path.startsWith("/watch/") ||
+            path.endsWith(".html")
     }
 
     private fun isCleanVideoUrl(url: String): Boolean {
