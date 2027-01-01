@@ -242,7 +242,7 @@ fun PlayerScreen(
                     is StreamSource.WebFallback -> {
                         AdBlockingWebView(
                             pageUrl = source.pageUrl,
-                            enableStreamSniffing = !manualWebViewLock && ignoredStreamUrls.size < 2,
+                            enableStreamSniffing = !manualWebViewLock && ignoredStreamUrls.size < 8,
                             ignoredUrls = ignoredStreamUrls,
                             onStreamSniffed = { streamUrl, headers ->
                                 viewModel.promoteToDirectStream(streamUrl, headers)
@@ -498,7 +498,7 @@ private fun AdBlockingWebView(
                     ): Boolean {
                         val targetHost = request?.url?.host?.lowercase().orEmpty()
                         if (targetHost.isEmpty()) return false
-                        val isSameSite = allowedRootDomain.isNotEmpty() &&
+                                                val isSameSite = allowedRootDomain.isNotEmpty() &&
                             (targetHost == allowedRootDomain || targetHost.endsWith(".$allowedRootDomain"))
                         return !isSameSite
                     }
@@ -554,7 +554,6 @@ private fun AdBlockingWebView(
         modifier = modifier
     )
 }
-
 private fun isPlayableStreamUrl(url: String): Boolean {
     val lower = url.lowercase()
     if (!lower.startsWith("http")) return false
