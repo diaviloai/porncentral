@@ -7,6 +7,7 @@ import com.yourname.aggregator.core.network.NetworkClient
 import com.yourname.aggregator.core.network.SafeFetch
 import com.yourname.aggregator.data.providers.SiteProvider
 import org.jsoup.nodes.Document
+import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -138,6 +139,23 @@ class HentaiCityProvider : SiteProvider {
         }
     }
 
+    private fun isActualVideoPageUrl(url: String): Boolean {
+        if (!url.startsWith("http")) return false
+        val path = runCatching { URI(url).path?.lowercase().orEmpty() }.getOrDefault("")
+        if (path.isBlank()) return false
+
+        val rejectedSegments = listOf(
+            "/search/", "/tag/", "/tags/", "/category/", "/categories/",
+            "/model/", "/models/", "/pornstar/", "/channel/", "/channels/",
+            "/studio/", "/page/", "/videos/", "/profile/", "/login", "/signup"
+        )
+        if (rejectedSegments.any { path.contains(it) }) return false
+
+        if (!path.startsWith("/video/")) return false
+        val slug = path.removePrefix("/video/").trim('/')
+        return slug.length >= 4 && !slug.contains("/")
+    }
+
     private fun isCleanVideoUrl(url: String): Boolean {
         val lower = url.lowercase()
         if (!lower.startsWith("http")) return false
@@ -150,10 +168,15 @@ class HentaiCityProvider : SiteProvider {
         val cards = doc.select("div.video-item, div.thumb-block, div.item, div.outer-item, article")
 
         for (card in cards) {
-            val linkEl = card.selectFirst("a[href*=/video/]") ?: continue
+            val linkEl = card.select("a[href]")
+                .firstOrNull { a ->
+                    val url = normalizeUrl(a.absUrl("href").ifBlank { a.attr("href") })
+                        .substringBefore("#")
+                    isActualVideoPageUrl(url)
+                } ?: continue
+
             val pageUrl = normalizeUrl(linkEl.absUrl("href").ifBlank { linkEl.attr("href") })
                 .substringBefore("#")
-            if (!pageUrl.contains("/video/")) continue
 
             val imgEl = card.selectFirst("img")
             val title = linkEl.attr("title")
@@ -191,9 +214,10 @@ class HentaiCityProvider : SiteProvider {
 
         if (results.isEmpty()) {
             val seen = HashSet<String>()
-            for (link in doc.select("a[href*=/video/]:has(img)")) {
+            for (link in doc.select("a[href]:has(img)")) {
                 val pageUrl = normalizeUrl(link.absUrl("href").ifBlank { link.attr("href") })
                     .substringBefore("#")
+                if (!isActualVideoPageUrl(pageUrl)) continue
                 if (!seen.add(pageUrl)) continue
 
                 val imgEl = link.selectFirst("img")
