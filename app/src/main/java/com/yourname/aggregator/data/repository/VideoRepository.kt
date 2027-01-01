@@ -36,10 +36,6 @@ class VideoRepository(
     private val viewedDao: ViewedDao
 ) {
 
-    /**
-     * Explicit search keeps previously viewed videos visible so you can still
-     * find or re-watch specific results.
-     */
     suspend fun search(
         query: String,
         page: Int = 1,
@@ -76,9 +72,6 @@ class VideoRepository(
         AggregatedResult(videos = merged, failedSources = failedSources)
     }
 
-    /**
-     * Home feed excludes both disliked and previously viewed/opened videos.
-     */
     suspend fun getHomeFeed(
         page: Int = 1,
         filter: SearchFilter = SearchFilter()
@@ -128,9 +121,6 @@ class VideoRepository(
         AggregatedResult(videos = merged, failedSources = failedSources)
     }
 
-    /**
-     * Recommended feed excludes both disliked and previously viewed/opened videos.
-     */
     suspend fun getRecommendedFeed(
         page: Int = 1,
         filter: SearchFilter = SearchFilter()
@@ -323,10 +313,10 @@ class VideoRepository(
         if (!page.startsWith("http")) return false
         if (!thumb.startsWith("http")) return false
 
-        val badThumbTokens = listOf("placeholder", "spacer", "blank.", "noimage", "no-image", "loading.gif", "default.jpg")
+        val badThumbTokens = listOf("spacer.gif", "noimage", "no-image", "loading.gif")
         if (badThumbTokens.any { thumb.contains(it) }) return false
 
-        val badPageTokens = listOf("/track/", "/click/", "out.php", "redirect", "popads", "exoclick", "tsyndicate")
+        val badPageTokens = listOf("/track/", "/click/", "out.php", "popads", "exoclick", "tsyndicate")
         if (badPageTokens.any { page.contains(it) }) return false
 
         return true
