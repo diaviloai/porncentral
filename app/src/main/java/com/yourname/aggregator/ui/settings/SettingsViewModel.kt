@@ -85,7 +85,7 @@ class SettingsViewModel(
                     providerId = it.id,
                     displayName = it.displayName,
                     isTesting = true,
-                    statusMessage = "Testing connection..."
+                    statusMessage = "Testing trending & search..."
                 )
             }
 
@@ -93,44 +93,31 @@ class SettingsViewModel(
                 providers.map { provider ->
                     async {
                         val start = System.currentTimeMillis()
-                        val result = runCatching {
+                        val trendingResult = runCatching {
                             withTimeoutOrNull(8_000L) {
                                 provider.getTrending(page = 1)
                             }
                         }
+                        val searchResult = runCatching {
+                            withTimeoutOrNull(8_000L) {
+                                provider.search(query = "small", page = 1)
+                            }
+                        }
                         val elapsed = System.currentTimeMillis() - start
 
-                        val items = result.getOrNull()
-                        val updated = when {
-                            result.isFailure -> ProviderDiagnostic(
-                                providerId = provider.id,
-                                displayName = provider.displayName,
-                                isTesting = false,
-                                statusMessage = "Error: ${result.exceptionOrNull()?.message ?: "Failed"}",
-                                isSuccess = false
-                            )
-                            items == null -> ProviderDiagnostic(
-                                providerId = provider.id,
-                                displayName = provider.displayName,
-                                isTesting = false,
-                                statusMessage = "Timed out after 8s",
-                                isSuccess = false
-                            )
-                            items.isEmpty() -> ProviderDiagnostic(
-                                providerId = provider.id,
-                                displayName = provider.displayName,
-                                isTesting = false,
-                                statusMessage = "0 items parsed (${elapsed}ms)",
-                                isSuccess = false
-                            )
-                            else -> ProviderDiagnostic(
-                                providerId = provider.id,
-                                displayName = provider.displayName,
-                                isTesting = false,
-                                statusMessage = "OK • ${items.size} items (${elapsed}ms)",
-                                isSuccess = true
-                            )
-                        }
+                        val trendingStatus = formatResultLabel("Trending", trendingResult)
+                        val searchStatus = formatResultLabel("Search", searchResult)
+
+                        val trendingOk = !trendingResult.getOrNull().isNullOrEmpty()
+                        val searchOk = !searchResult.getOrNull().isNullOrEmpty()
+
+                        val updated = ProviderDiagnostic(
+                            providerId = provider.id,
+                            displayName = provider.displayName,
+                            isTesting = false,
+                            statusMessage = "$trendingStatus • $searchStatus (${elapsed}ms)",
+                            isSuccess = trendingOk && searchOk
+                        )
 
                         _diagnostics.update { list ->
                             list.map { if (it.providerId == provider.id) updated else it }
@@ -138,6 +125,19 @@ class SettingsViewModel(
                     }
                 }.awaitAll()
             }
+        }
+    }
+
+    private fun formatResultLabel(
+        label: String,
+        result: Result<List<com.yourname.aggregator.core.model.VideoItem>?>
+    ): String {
+        val items = result.getOrNull()
+        return when {
+            result.isFailure -> "$label ERR: ${result.exceptionOrNull()?.message ?: "Failed"}"
+            items == null -> "$label TIMEOUT"
+            items.isEmpty() -> "$label 0 items"
+            else -> "$label ${items.size}"
         }
     }
 
