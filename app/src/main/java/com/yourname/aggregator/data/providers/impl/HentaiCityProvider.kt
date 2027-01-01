@@ -78,8 +78,9 @@ class HentaiCityProvider : SiteProvider {
     }
 
     override suspend fun resolveStream(videoPageUrl: String): StreamSource {
+        val cleanUrl = unwrapClickUrl(videoPageUrl)
         val doc = SafeFetch.fetchDocument(
-            url = videoPageUrl,
+            url = cleanUrl,
             referer = "$baseUrl/",
             extraHeaders = desktopHeaders
         )
@@ -104,7 +105,7 @@ class HentaiCityProvider : SiteProvider {
             return StreamSource.DirectStream(
                 url = bestDirect,
                 headers = mapOf(
-                    "Referer" to videoPageUrl,
+                    "Referer" to cleanUrl,
                     "Origin" to baseUrl,
                     "User-Agent" to NetworkClient.DESKTOP_USER_AGENT
                 )
@@ -112,7 +113,7 @@ class HentaiCityProvider : SiteProvider {
         }
 
         val extracted = IframeStreamExtractor.extractDirectStream(
-            pageUrl = videoPageUrl,
+            pageUrl = cleanUrl,
             pageHtml = normalizedHtml,
             headers = desktopHeaders
         )
@@ -128,7 +129,7 @@ class HentaiCityProvider : SiteProvider {
             )
         }
 
-        return StreamSource.WebFallback(videoPageUrl)
+        return StreamSource.WebFallback(cleanUrl)
     }
 
     private fun normalizeUrl(raw: String): String {
@@ -138,6 +139,10 @@ class HentaiCityProvider : SiteProvider {
             trimmed.startsWith("/") -> "$baseUrl$trimmed"
             else -> trimmed
         }
+    }
+
+    private fun unwrapClickUrl(url: String): String {
+        return url.replace(Regex("""/click/[^/]+/video/""", RegexOption.IGNORE_CASE), "/video/")
     }
 
     private fun extractThumbUrl(imgEl: Element?): String {
@@ -199,14 +204,18 @@ class HentaiCityProvider : SiteProvider {
         for (card in cards) {
             val linkEl = card.select("a[href]")
                 .firstOrNull { a ->
-                    val url = normalizeUrl(a.absUrl("href").ifBlank { a.attr("href") })
-                        .substringBefore("#")
+                    val url = unwrapClickUrl(
+                        normalizeUrl(a.absUrl("href").ifBlank { a.attr("href") })
+                            .substringBefore("#")
+                    )
                     isActualVideoPageUrl(url)
                 } ?: continue
 
-            val pageUrl = normalizeUrl(linkEl.absUrl("href").ifBlank { linkEl.attr("href") })
-                .substringBefore("#")
-                .substringBefore("?")
+            val pageUrl = unwrapClickUrl(
+                normalizeUrl(linkEl.absUrl("href").ifBlank { linkEl.attr("href") })
+                    .substringBefore("#")
+                    .substringBefore("?")
+            )
             if (!seen.add(pageUrl)) continue
 
             val imgEl = card.selectFirst("img")
@@ -248,9 +257,11 @@ class HentaiCityProvider : SiteProvider {
         // Pass 2: broad fallback
         if (results.isEmpty()) {
             for (linkEl in doc.select("a[href]:has(img)")) {
-                val pageUrl = normalizeUrl(linkEl.absUrl("href").ifBlank { linkEl.attr("href") })
-                    .substringBefore("#")
-                    .substringBefore("?")
+                val pageUrl = unwrapClickUrl(
+                    normalizeUrl(linkEl.absUrl("href").ifBlank { linkEl.attr("href") })
+                        .substringBefore("#")
+                        .substringBefore("?")
+                )
                 if (!isActualVideoPageUrl(pageUrl)) continue
                 if (!seen.add(pageUrl)) continue
 
