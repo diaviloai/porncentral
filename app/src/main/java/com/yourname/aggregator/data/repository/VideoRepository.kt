@@ -28,6 +28,15 @@ data class AggregatedResult(
     val failedSources: List<String> = emptyList()
 )
 
+private data class FilterResult(
+    val videos: List<VideoItem>,
+    val rawCount: Int,
+    val droppedInvalid: Int,
+    val droppedExcludedId: Int,
+    val droppedDuration: Int,
+    val droppedExcludedTag: Int
+)
+
 class VideoRepository(
     private val registry: ProviderRegistry,
     private val favoriteDao: FavoriteDao,
@@ -47,6 +56,11 @@ class VideoRepository(
         val activeProviders = registry.getActive(filter.enabledSourceIds)
         val failedSources = mutableListOf<String>()
 
+        if (activeProviders.isEmpty()) {
+            failedSources.add("Debug: active=[] filterIds=${filter.enabledSourceIds}")
+            return@withContext AggregatedResult(emptyList(), failedSources)
+        }
+
         val perSiteResults: List<List<VideoItem>> = supervisorScope {
             activeProviders.map { provider ->
                 async {
@@ -64,12 +78,25 @@ class VideoRepository(
         }
 
         val dislikedIds = getDislikedVideoIds()
-        val merged = mergeAndFilter(
+        val filterResult = mergeAndFilterWithStats(
             buckets = perSiteResults,
             filter = filter,
             excludedVideoIds = dislikedIds
         )
-        AggregatedResult(videos = merged, failedSources = failedSources)
+
+        if (filterResult.videos.isEmpty()) {
+            val activeIds = activeProviders.map { it.id }
+            failedSources.add(
+                "Debug: active=$activeIds raw=${filterResult.rawCount} " +
+                    "invalid=${filterResult.droppedInvalid} " +
+                    "exclId=${filterResult.droppedExcludedId} " +
+                    "dur=${filterResult.droppedDuration} " +
+                    "exclTag=${filterResult.droppedExcludedTag} " +
+                    "minD=${filter.minDurationSeconds} maxD=${filter.maxDurationSeconds}"
+            )
+        }
+
+        AggregatedResult(videos = filterResult.videos, failedSources = failedSources)
     }
 
     suspend fun getHomeFeed(
@@ -82,6 +109,11 @@ class VideoRepository(
 
         val activeProviders = registry.getActive(filter.enabledSourceIds)
         val failedSources = mutableListOf<String>()
+
+        if (activeProviders.isEmpty()) {
+            failedSources.add("Debug: active=[] filterIds=${filter.enabledSourceIds}")
+            return@withContext AggregatedResult(emptyList(), failedSources)
+        }
 
         val buckets: List<List<VideoItem>> = supervisorScope {
             if (savedKeywords.isEmpty()) {
@@ -113,12 +145,25 @@ class VideoRepository(
         }
 
         val hiddenIds = getDislikedVideoIds() + getViewedVideoIds()
-        val merged = mergeAndFilter(
+        val filterResult = mergeAndFilterWithStats(
             buckets = buckets,
             filter = filter,
             excludedVideoIds = hiddenIds
         )
-        AggregatedResult(videos = merged, failedSources = failedSources)
+
+        if (filterResult.videos.isEmpty()) {
+            val activeIds = activeProviders.map { it.id }
+            failedSources.add(
+                "Debug: active=$activeIds raw=${filterResult.rawCount} " +
+                    "invalid=${filterResult.droppedInvalid} " +
+                    "exclId=${filterResult.droppedExcludedId} " +
+                    "dur=${filterResult.droppedDuration} " +
+                    "exclTag=${filterResult.droppedExcludedTag} " +
+                    "kw=$savedKeywords"
+            )
+        }
+
+        AggregatedResult(videos = filterResult.videos, failedSources = failedSources)
     }
 
     suspend fun getRecommendedFeed(
@@ -165,11 +210,11 @@ class VideoRepository(
             excludedTags = filter.excludedTags + dislikedTags
         )
 
-        val baseFiltered = mergeAndFilter(
+        val baseFiltered = mergeAndFilterWithStats(
             buckets = buckets,
             filter = effectiveFilter,
             excludedVideoIds = hiddenIds
-        )
+        ).videos
 
         val ranked = if (filter.sortOrder == SortOrder.RELEVANCE) {
             baseFiltered.sortedByDescending { video ->
@@ -322,34 +367,53 @@ class VideoRepository(
         return true
     }
 
-    private fun mergeAndFilter(
+    private fun mergeAndFilterWithStats(
         buckets: List<List<VideoItem>>,
         filter: SearchFilter,
         excludedVideoIds: Set<String>
-    ): List<VideoItem> {
+    ): FilterResult {
         val normalizedExclusions = filter.excludedTags.map { it.lowercase().trim() }.toSet()
-        val interleaved = roundRobinInterleave(buckets)
+        val interleaved = roundRobinInterleave(buckets).distinctBy { it.id }
 
-        val filtered = interleaved
-            .distinctBy { it.id }
-            .filter { video ->
-                if (!isValidListing(video)) return@filter false
-                if (video.id in excludedVideoIds) return@filter false
+        var droppedInvalid = 0
+        var droppedExcludedId = 0
+        var droppedDuration = 0
+        var droppedExcludedTag = 0
 
-                val matchesMinDuration = video.durationSeconds == 0 ||
-                    video.durationSeconds >= filter.minDurationSeconds
-
-                val matchesMaxDuration = filter.maxDurationSeconds == null ||
-                    video.durationSeconds == 0 ||
-                    video.durationSeconds <= filter.maxDurationSeconds
-
-                val hasExcludedTag = normalizedExclusions.isNotEmpty() &&
-                    video.tags.any { tag -> tag.lowercase().trim() in normalizedExclusions }
-
-                matchesMinDuration && matchesMaxDuration && !hasExcludedTag
+        val filtered = interleaved.filter { video ->
+            if (!isValidListing(video)) {
+                droppedInvalid++
+                return@filter false
+            }
+            if (video.id in excludedVideoIds) {
+                droppedExcludedId++
+                return@filter false
             }
 
-        return when (filter.sortOrder) {
+            val matchesMinDuration = video.durationSeconds == 0 ||
+                video.durationSeconds >= filter.minDurationSeconds
+
+            val matchesMaxDuration = filter.maxDurationSeconds == null ||
+                video.durationSeconds == 0 ||
+                video.durationSeconds <= filter.maxDurationSeconds
+
+            if (!matchesMinDuration || !matchesMaxDuration) {
+                droppedDuration++
+                return@filter false
+            }
+
+            val hasExcludedTag = normalizedExclusions.isNotEmpty() &&
+                video.tags.any { tag -> tag.lowercase().trim() in normalizedExclusions }
+
+            if (hasExcludedTag) {
+                droppedExcludedTag++
+                return@filter false
+            }
+
+            true
+        }
+
+        val sorted = when (filter.sortOrder) {
             SortOrder.RELEVANCE -> filtered
             SortOrder.LONGEST -> filtered.sortedByDescending { it.durationSeconds }
             SortOrder.SHORTEST -> filtered.sortedWith(
@@ -357,6 +421,15 @@ class VideoRepository(
             )
             SortOrder.MOST_VIEWED -> filtered.sortedByDescending { it.views ?: -1L }
         }
+
+        return FilterResult(
+            videos = sorted,
+            rawCount = interleaved.size,
+            droppedInvalid = droppedInvalid,
+            droppedExcludedId = droppedExcludedId,
+            droppedDuration = droppedDuration,
+            droppedExcludedTag = droppedExcludedTag
+        )
     }
 
     private fun <T> roundRobinInterleave(lists: List<List<T>>): List<T> {
