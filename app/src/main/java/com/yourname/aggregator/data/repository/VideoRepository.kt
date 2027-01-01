@@ -32,9 +32,7 @@ private data class FilterResult(
     val videos: List<VideoItem>,
     val rawCount: Int,
     val droppedInvalid: Int,
-    val droppedExcludedId: Int,
-    val droppedDuration: Int,
-    val droppedExcludedTag: Int
+    val sampleInvalidReason: String? = null
 )
 
 class VideoRepository(
@@ -55,11 +53,6 @@ class VideoRepository(
 
         val activeProviders = registry.getActive(filter.enabledSourceIds)
         val failedSources = mutableListOf<String>()
-
-        if (activeProviders.isEmpty()) {
-            failedSources.add("Debug: active=[] filterIds=${filter.enabledSourceIds}")
-            return@withContext AggregatedResult(emptyList(), failedSources)
-        }
 
         val perSiteResults: List<List<VideoItem>> = supervisorScope {
             activeProviders.map { provider ->
@@ -84,16 +77,8 @@ class VideoRepository(
             excludedVideoIds = dislikedIds
         )
 
-        if (filterResult.videos.isEmpty()) {
-            val activeIds = activeProviders.map { it.id }
-            failedSources.add(
-                "Debug: active=$activeIds raw=${filterResult.rawCount} " +
-                    "invalid=${filterResult.droppedInvalid} " +
-                    "exclId=${filterResult.droppedExcludedId} " +
-                    "dur=${filterResult.droppedDuration} " +
-                    "exclTag=${filterResult.droppedExcludedTag} " +
-                    "minD=${filter.minDurationSeconds} maxD=${filter.maxDurationSeconds}"
-            )
+        if (filterResult.videos.isEmpty() && filterResult.droppedInvalid > 0) {
+            failedSources.add("Invalid (${filterResult.droppedInvalid}): ${filterResult.sampleInvalidReason}")
         }
 
         AggregatedResult(videos = filterResult.videos, failedSources = failedSources)
@@ -109,11 +94,6 @@ class VideoRepository(
 
         val activeProviders = registry.getActive(filter.enabledSourceIds)
         val failedSources = mutableListOf<String>()
-
-        if (activeProviders.isEmpty()) {
-            failedSources.add("Debug: active=[] filterIds=${filter.enabledSourceIds}")
-            return@withContext AggregatedResult(emptyList(), failedSources)
-        }
 
         val buckets: List<List<VideoItem>> = supervisorScope {
             if (savedKeywords.isEmpty()) {
@@ -151,16 +131,8 @@ class VideoRepository(
             excludedVideoIds = hiddenIds
         )
 
-        if (filterResult.videos.isEmpty()) {
-            val activeIds = activeProviders.map { it.id }
-            failedSources.add(
-                "Debug: active=$activeIds raw=${filterResult.rawCount} " +
-                    "invalid=${filterResult.droppedInvalid} " +
-                    "exclId=${filterResult.droppedExcludedId} " +
-                    "dur=${filterResult.droppedDuration} " +
-                    "exclTag=${filterResult.droppedExcludedTag} " +
-                    "kw=$savedKeywords"
-            )
+        if (filterResult.videos.isEmpty() && filterResult.droppedInvalid > 0) {
+            failedSources.add("Invalid (${filterResult.droppedInvalid}): ${filterResult.sampleInvalidReason}")
         }
 
         AggregatedResult(videos = filterResult.videos, failedSources = failedSources)
@@ -351,20 +323,18 @@ class VideoRepository(
 
     // --- Internal Merging, Filtering & Sorting ---
 
-    private fun isValidListing(video: VideoItem): Boolean {
+    private fun invalidReason(video: VideoItem): String? {
         val thumb = video.thumbnailUrl.trim().lowercase()
         val page = video.pageUrl.trim().lowercase()
 
-        if (!page.startsWith("http")) return false
-        if (!thumb.startsWith("http")) return false
-
-        val badThumbTokens = listOf("spacer.gif", "noimage", "no-image", "loading.gif")
-        if (badThumbTokens.any { thumb.contains(it) }) return false
+        if (!page.startsWith("http")) return "badPage=$page"
+        if (!thumb.startsWith("http")) return "badThumb=$thumb"
 
         val badPageTokens = listOf("/track/", "/click/", "out.php", "popads", "exoclick", "tsyndicate")
-        if (badPageTokens.any { page.contains(it) }) return false
+        val matchedPageToken = badPageTokens.firstOrNull { page.contains(it) }
+        if (matchedPageToken != null) return "pageToken=$matchedPageToken url=$page"
 
-        return true
+        return null
     }
 
     private fun mergeAndFilterWithStats(
@@ -376,19 +346,16 @@ class VideoRepository(
         val interleaved = roundRobinInterleave(buckets).distinctBy { it.id }
 
         var droppedInvalid = 0
-        var droppedExcludedId = 0
-        var droppedDuration = 0
-        var droppedExcludedTag = 0
+        var sampleInvalidReason: String? = null
 
         val filtered = interleaved.filter { video ->
-            if (!isValidListing(video)) {
+            val reason = invalidReason(video)
+            if (reason != null) {
                 droppedInvalid++
+                if (sampleInvalidReason == null) sampleInvalidReason = reason
                 return@filter false
             }
-            if (video.id in excludedVideoIds) {
-                droppedExcludedId++
-                return@filter false
-            }
+            if (video.id in excludedVideoIds) return@filter false
 
             val matchesMinDuration = video.durationSeconds == 0 ||
                 video.durationSeconds >= filter.minDurationSeconds
@@ -397,20 +364,12 @@ class VideoRepository(
                 video.durationSeconds == 0 ||
                 video.durationSeconds <= filter.maxDurationSeconds
 
-            if (!matchesMinDuration || !matchesMaxDuration) {
-                droppedDuration++
-                return@filter false
-            }
+            if (!matchesMinDuration || !matchesMaxDuration) return@filter false
 
             val hasExcludedTag = normalizedExclusions.isNotEmpty() &&
                 video.tags.any { tag -> tag.lowercase().trim() in normalizedExclusions }
 
-            if (hasExcludedTag) {
-                droppedExcludedTag++
-                return@filter false
-            }
-
-            true
+            !hasExcludedTag
         }
 
         val sorted = when (filter.sortOrder) {
@@ -426,9 +385,7 @@ class VideoRepository(
             videos = sorted,
             rawCount = interleaved.size,
             droppedInvalid = droppedInvalid,
-            droppedExcludedId = droppedExcludedId,
-            droppedDuration = droppedDuration,
-            droppedExcludedTag = droppedExcludedTag
+            sampleInvalidReason = sampleInvalidReason
         )
     }
 
