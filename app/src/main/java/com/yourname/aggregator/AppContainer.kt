@@ -4,10 +4,10 @@ import android.content.Context
 import com.yourname.aggregator.core.network.NetworkClient
 import com.yourname.aggregator.data.local.AppDatabase
 import com.yourname.aggregator.data.providers.ProviderRegistry
+import com.yourname.aggregator.data.providers.impl.HentaiCityProvider
 import com.yourname.aggregator.data.providers.impl.HentaigasmProvider
 import com.yourname.aggregator.data.providers.impl.PornhatProvider
 import com.yourname.aggregator.data.providers.impl.PornhubProvider
-import com.yourname.aggregator.data.providers.impl.Rule34VideoProvider
 import com.yourname.aggregator.data.providers.impl.XHamsterProvider
 import com.yourname.aggregator.data.providers.impl.XVideosProvider
 import com.yourname.aggregator.data.providers.impl.XnxxProvider
@@ -31,7 +31,7 @@ class AppContainer(context: Context) {
                 XnxxProvider(),
                 PornhatProvider(),
                 HentaigasmProvider(),
-                Rule34VideoProvider()
+                HentaiCityProvider()
             )
         )
     }

@@ -10,27 +10,26 @@ import org.jsoup.nodes.Document
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
-class Rule34VideoProvider : SiteProvider {
+class HentaiCityProvider : SiteProvider {
 
-    override val id: String = "rule34video"
-    override val displayName: String = "Rule34Video"
-    override val baseUrl: String = "https://rule34video.com"
+    override val id: String = "hentaicity"
+    override val displayName: String = "HentaiCity"
+    override val baseUrl: String = "https://www.hentaicity.com"
 
     private val desktopHeaders = mapOf(
         "User-Agent" to NetworkClient.DESKTOP_USER_AGENT
     )
 
     override suspend fun search(query: String, page: Int): List<VideoItem> {
-        val slugQuery = query.trim().replace(Regex("""\s+"""), "-")
-        val encodedSlug = URLEncoder.encode(slugQuery, StandardCharsets.UTF_8.toString())
-        val searchUrl = if (page <= 1) {
-            "$baseUrl/search/$encodedSlug/"
+        val slug = query.trim().replace(Regex("""\s+"""), "-")
+        val encoded = URLEncoder.encode(slug, StandardCharsets.UTF_8.toString())
+        val url = if (page <= 1) {
+            "$baseUrl/search/video/$encoded/"
         } else {
-            "$baseUrl/search/$encodedSlug/$page/"
+            "$baseUrl/search/video/$encoded/$page/"
         }
-
         val doc = SafeFetch.fetchDocument(
-            url = searchUrl,
+            url = url,
             referer = "$baseUrl/",
             extraHeaders = desktopHeaders
         )
@@ -38,25 +37,23 @@ class Rule34VideoProvider : SiteProvider {
     }
 
     override suspend fun getTrending(page: Int): List<VideoItem> {
-        val primaryUrl = if (page <= 1) {
-            "$baseUrl/most-popular/"
+        val url = if (page <= 1) {
+            "$baseUrl/videos/straight/most-popular.html"
         } else {
-            "$baseUrl/most-popular/$page/"
+            "$baseUrl/videos/straight/most-popular$page.html"
         }
-
-        val primaryDoc = SafeFetch.fetchDocument(
-            url = primaryUrl,
+        val doc = SafeFetch.fetchDocument(
+            url = url,
             referer = "$baseUrl/",
             extraHeaders = desktopHeaders
         )
-        val primaryResults = parseCards(primaryDoc)
-        if (primaryResults.isNotEmpty()) return primaryResults
+        val primary = parseCards(doc)
+        if (primary.isNotEmpty()) return primary
 
-        // Fallback if /most-popular/ returns empty
         val fallbackUrl = if (page <= 1) {
-            "$baseUrl/latest-updates/"
+            "$baseUrl/videos/"
         } else {
-            "$baseUrl/latest-updates/$page/"
+            "$baseUrl/videos/page/$page/"
         }
         val fallbackDoc = SafeFetch.fetchDocument(
             url = fallbackUrl,
@@ -74,7 +71,14 @@ class Rule34VideoProvider : SiteProvider {
         )
         val normalizedHtml = doc.html().replace("\\/", "/")
 
-        // 1. JSON-LD contentUrl
+        // 1. Direct <video><source src="..."> tags
+        val sourceTagUrls = doc.select("video source[src], video[src]")
+            .mapNotNull { el ->
+                val raw = el.absUrl("src").ifBlank { el.attr("src") }.trim()
+                normalizeUrl(raw).takeIf { isCleanVideoUrl(it) }
+            }
+
+        // 2. JSON-LD contentUrl
         val jsonLdUrls = Regex(
             """"contentUrl"\s*:\s*"(https?://[^"]+)"""",
             RegexOption.IGNORE_CASE
@@ -83,43 +87,10 @@ class Rule34VideoProvider : SiteProvider {
             .filter { isCleanVideoUrl(it) }
             .toList()
 
-        // 2. Direct <video><source> tags
-        val sourceTagUrls = doc.select("video source[src], video[src]")
-            .mapNotNull { el ->
-                val raw = el.absUrl("src").ifBlank { el.attr("src") }.trim()
-                normalizeStreamUrl(raw).takeIf { isCleanVideoUrl(it) }
-            }
-
-        // 3. Direct KVS download links
-        val downloadLinks = doc.select("a.tag_item_download[href], a[href*=download=true], a[href*=get_file]")
-            .mapNotNull { el ->
-                val href = normalizeStreamUrl(el.absUrl("href").trim())
-                val label = el.text()
-                if (isCleanVideoUrl(href)) href to label else null
-            }
-
-        val bestDownload = downloadLinks.firstOrNull { it.second.contains("720") }?.first
-            ?: downloadLinks.firstOrNull { it.second.contains("1080") }?.first
-            ?: downloadLinks.firstOrNull()?.first
-
-        // 4. KVS flashvars video_url / video_alt_url
-        val kvsRegex = Regex(
-            """video_(?:alt_)?url\d*\s*[:=]\s*['"]((?:function/\d+/)?https?://[^'"]+)['"]""",
-            RegexOption.IGNORE_CASE
-        )
-        val kvsUrls = kvsRegex.findAll(normalizedHtml)
-            .map { normalizeStreamUrl(it.groupValues[1].trim()) }
-            .filter { isCleanVideoUrl(it) }
-            .toList()
-
-        val bestStream = jsonLdUrls.firstOrNull()
-            ?: sourceTagUrls.firstOrNull()
-            ?: bestDownload
-            ?: kvsUrls.firstOrNull()
-
-        if (!bestStream.isNullOrBlank()) {
+        val bestDirect = (sourceTagUrls + jsonLdUrls).distinct().firstOrNull()
+        if (!bestDirect.isNullOrBlank()) {
             return StreamSource.DirectStream(
-                url = bestStream,
+                url = bestDirect,
                 headers = mapOf(
                     "Referer" to videoPageUrl,
                     "Origin" to baseUrl,
@@ -128,7 +99,7 @@ class Rule34VideoProvider : SiteProvider {
             )
         }
 
-        // 5. Fallback: iframe scan
+        // 3. Fallback: embedded player scripts / iframes
         val extracted = IframeStreamExtractor.extractDirectStream(
             pageUrl = videoPageUrl,
             pageHtml = normalizedHtml,
@@ -149,10 +120,13 @@ class Rule34VideoProvider : SiteProvider {
         return StreamSource.WebFallback(videoPageUrl)
     }
 
-    private fun normalizeStreamUrl(raw: String): String {
+    private fun normalizeUrl(raw: String): String {
         val trimmed = raw.trim()
-        val withoutFunc = trimmed.replace(Regex("""^function/\d+/"""), "")
-        return if (withoutFunc.startsWith("//")) "https:$withoutFunc" else withoutFunc
+        return when {
+            trimmed.startsWith("//") -> "https:$trimmed"
+            trimmed.startsWith("/") -> "$baseUrl$trimmed"
+            else -> trimmed
+        }
     }
 
     private fun isCleanVideoUrl(url: String): Boolean {
@@ -163,23 +137,18 @@ class Rule34VideoProvider : SiteProvider {
     }
 
     private fun parseCards(doc: Document): List<VideoItem> {
-        val cards = doc.select("div.item, div.thumb, article")
         val results = mutableListOf<VideoItem>()
+        val cards = doc.select("div.video-item, div.thumb-block, div.item, div.outer-item, article")
 
         for (card in cards) {
-            val linkEl = card.selectFirst("a[href*=/video/], a[href*=/videos/], a.th") ?: continue
-            val rawHref = linkEl.absUrl("href").ifBlank { linkEl.attr("href") }.substringBefore("#")
-            val pageUrl = when {
-                rawHref.startsWith("//") -> "https:$rawHref"
-                rawHref.startsWith("/") -> "$baseUrl$rawHref"
-                else -> rawHref
-            }
-            if (!pageUrl.startsWith("http")) continue
-            if (!pageUrl.contains("/video/") && !pageUrl.contains("/videos/")) continue
+            val linkEl = card.selectFirst("a[href*=/video/]") ?: continue
+            val pageUrl = normalizeUrl(linkEl.absUrl("href").ifBlank { linkEl.attr("href") })
+                .substringBefore("#")
+            if (!pageUrl.contains("/video/")) continue
 
             val imgEl = card.selectFirst("img")
             val title = linkEl.attr("title")
-                .ifBlank { card.selectFirst("strong.title, .title, .item_title, h2, h3")?.text().orEmpty() }
+                .ifBlank { card.selectFirst(".title, .video-title, h2, h3")?.text().orEmpty() }
                 .ifBlank { imgEl?.attr("alt").orEmpty() }
                 .trim()
             if (title.isBlank()) continue
@@ -188,24 +157,13 @@ class Rule34VideoProvider : SiteProvider {
                 .firstNotNullOfOrNull { attr ->
                     val raw = imgEl?.absUrl(attr).orEmpty()
                         .ifBlank { imgEl?.attr(attr).orEmpty() }
-                        .trim()
-                    val normalized = when {
-                        raw.startsWith("//") -> "https:$raw"
-                        raw.startsWith("/") -> "$baseUrl$raw"
-                        else -> raw
-                    }
+                    val normalized = normalizeUrl(raw)
                     normalized.takeIf { it.startsWith("http") && !it.startsWith("data:") }
                 }.orEmpty()
             if (thumb.isBlank()) continue
 
-            val preview = imgEl?.attr("data-preview")?.takeIf { it.startsWith("http") }
-            val durationText = card.selectFirst("div.duration, .duration, span.time")?.text()?.trim().orEmpty()
-            val rawId = card.attr("data-id")
-                .ifBlank {
-                    pageUrl.substringAfter("/video/", "")
-                        .ifBlank { pageUrl.substringAfter("/videos/", "") }
-                        .substringBefore("/")
-                }
+            val durationText = card.selectFirst(".time, .duration, span.length")?.text()?.trim().orEmpty()
+            val rawId = pageUrl.substringAfterLast("/").substringBefore(".html")
                 .ifBlank { pageUrl.hashCode().toUInt().toString(16) }
 
             results.add(
@@ -216,25 +174,18 @@ class Rule34VideoProvider : SiteProvider {
                     title = title,
                     pageUrl = pageUrl,
                     thumbnailUrl = thumb,
-                    previewVideoUrl = preview,
                     durationSeconds = SiteProvider.parseDurationToSeconds(durationText),
                     durationFormatted = durationText
                 )
             )
         }
 
-        // Broad fallback if wrapper class names changed
+        // Broad fallback if wrapper class names differ
         if (results.isEmpty()) {
             val seen = HashSet<String>()
-            for (link in doc.select("a:has(img)")) {
-                val rawHref = link.absUrl("href").ifBlank { link.attr("href") }.substringBefore("#")
-                val pageUrl = when {
-                    rawHref.startsWith("//") -> "https:$rawHref"
-                    rawHref.startsWith("/") -> "$baseUrl$rawHref"
-                    else -> rawHref
-                }
-                if (!pageUrl.startsWith(baseUrl)) continue
-                if (!pageUrl.contains("/video/") && !pageUrl.contains("/videos/")) continue
+            for (link in doc.select("a[href*=/video/]:has(img)")) {
+                val pageUrl = normalizeUrl(link.absUrl("href").ifBlank { link.attr("href") })
+                    .substringBefore("#")
                 if (!seen.add(pageUrl)) continue
 
                 val imgEl = link.selectFirst("img")
@@ -242,8 +193,7 @@ class Rule34VideoProvider : SiteProvider {
                     .firstNotNullOfOrNull { attr ->
                         val raw = imgEl?.absUrl(attr).orEmpty()
                             .ifBlank { imgEl?.attr(attr).orEmpty() }
-                            .trim()
-                        val normalized = if (raw.startsWith("//")) "https:$raw" else raw
+                        val normalized = normalizeUrl(raw)
                         normalized.takeIf { it.startsWith("http") && !it.startsWith("data:") }
                     }.orEmpty()
                 if (thumb.isBlank()) continue
